@@ -127,7 +127,10 @@ function renderRows() {
     const p = provider(selectedProvider);
     let title = hasFilters ? '暂无符合条件的商品' : selectedProvider === 'available' ? '暂未查到可核实的空余 GPU' : '暂时无法获取商品信息';
     let text = hasFilters ? '可尝试调整 GPU 型号、显存或地区。' : failedRequest ? '连接恢复后将自动更新，也可以点击刷新重试。' : selectedProvider==='available' ? '可切换左侧厂商查看商品与官方入口。库存未公开或更新失败的资源不会列入这里。' : '请通过官方入口查看实时配置和库存，页面稍后会自动重试。';
-    $('results').innerHTML = `<div class="empty"><h2>${title}</h2><p>${text}</p>${hasFilters?'<button data-reset>清除筛选</button>':p?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">进入厂商官网${icon('arrow')}</a>`:''}</div>`;
+    const inventorySources=providers.filter(p=>p.inventory_mode==='live');
+    const noInventoryConnection=selectedProvider==='available'&&!hasFilters&&(failedRequest||inventorySources.length>0&&inventorySources.every(p=>!p.ok));
+    if(noInventoryConnection){title='库存来源暂时连接失败';text='当前未能取得有效库存，不代表平台已售罄。稍后会自动重试，也可以查看各厂商接入状态。';}
+    $('results').innerHTML = `<div class="empty"><h2>${title}</h2><p>${text}</p>${hasFilters?'<button data-reset>清除筛选</button>':noInventoryConnection?'<button data-provider="inventory">查看库存接入状态</button>':p?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">进入厂商官网${icon('arrow')}</a>`:''}</div>`;
   } else {
     $('results').innerHTML = slice.map(row => {
       const s = stateOf(row), detailsOpen = expanded.has(row.id);

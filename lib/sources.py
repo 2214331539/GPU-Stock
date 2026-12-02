@@ -308,6 +308,7 @@ def collect():
     def run(definition):
         p = dict(definition)
         attempted = utc_now()
+        started=time.monotonic()
         try:
             rows = ADAPTERS[p['id']]()
             if isinstance(rows,SourceResult):p.update(rows.metadata)
@@ -315,11 +316,14 @@ def collect():
             live = p['inventory_mode'] == 'live'
             for row in rows:
                 row.update(checked_at=checked, inventory_checked_at=checked if live and row['status']!='unknown' else None)
-            p.update(ok=True, checked_at=checked, attempted_at=attempted, inventory_checked_at=checked if live else None)
+            p.update(ok=True, checked_at=checked, attempted_at=attempted, inventory_checked_at=checked if live else None,query_ms=round((time.monotonic()-started)*1000))
             return p, rows
-        except Exception:
+        except Exception as exc:
             # No previous snapshot is promoted to a new successful inventory check.
-            p.update(ok=False, checked_at=None, attempted_at=attempted, inventory_checked_at=None, error='暂时无法连接官方来源，稍后自动重试。')
+            error_type=type(exc).__name__
+            status_code=getattr(getattr(exc,'response',None),'status_code',None)
+            print(json.dumps(dict(event='gpu_source_failed',provider=p['id'],error_type=error_type,status_code=status_code)),flush=True)
+            p.update(ok=False, checked_at=None, attempted_at=attempted, inventory_checked_at=None, error='暂时无法连接官方来源，稍后自动重试。',error_type=error_type,query_ms=round((time.monotonic()-started)*1000))
             return p, []
     providers, products = [], []
     with ThreadPoolExecutor(max_workers=7) as pool:
