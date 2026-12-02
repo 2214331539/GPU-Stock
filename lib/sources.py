@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
+import os
 import re
 import time
 from urllib.parse import urlencode
@@ -21,6 +22,12 @@ PROVIDERS = [
     {"id": "matpool", "name": "矩池云", "url": "https://www.matpool.com/host-market/gpu", "source_url": "https://www.matpool.com/host-market/gpu", "inventory_mode": "live", "description": "GPU 云服务器", "inventory_note": "显示单规格最多可租卡数，不累加可能复用同一硬件的驱动配置。"},
 ]
 BY_ID = {p['id']: p for p in PROVIDERS}
+
+
+class SourceResult(list):
+    def __init__(self, rows, **metadata):
+        super().__init__(rows)
+        self.metadata = metadata
 
 
 def utc_now():
@@ -43,6 +50,7 @@ def fetch(url, **kwargs):
 def normalize_name(name):
     name = name.replace('NVIDIA ', '').replace('Tesla ', '').strip()
     name = name.replace('A800-80GB', 'A800').replace('3080Ti', '3080 Ti').replace('2080Ti', '2080 Ti')
+    name = re.sub(r'摩尔线程\s*(?:MTT\s*)?S4000','摩尔线程 S4000',name)
     if name in ['4090', '5090', '3090']:
         name = 'RTX ' + name
     if name in ['PRO6000', 'PRO 6000']:
@@ -53,12 +61,12 @@ def normalize_name(name):
 
 
 def product(provider, gpu, vram, price, **overrides):
-    price = float(price)
-    if not 0 < price < 1000:
+    price = float(price) if price is not None else None
+    if price is not None and not 0 < price < 1000:
         raise ValueError('Invalid hourly GPU price')
     row = {"provider": provider, "gpu": normalize_name(gpu), "vram": int(vram), "price": price, "currency": "CNY", "price_label": "按量", "unit": "卡时", "status": "unknown", "stock": None, "stock_kind": "unknown", "region": "国内", "configuration": "", "note": "", "url": BY_ID[provider]['url'], "source_url": BY_ID[provider]['source_url'], "inventory_checked_at": None}
     row.update(overrides)
-    row['id'] = provider + '-' + hashlib.sha256(json.dumps([row['gpu'], row['vram'], row['price'], row['region']], ensure_ascii=False).encode()).hexdigest()[:12]
+    row['id'] = provider + '-' + hashlib.sha256(json.dumps([row['gpu'], row['vram'], row['price'], row['region'],row.get('service_type'),row.get('gpu_count_per_unit')], ensure_ascii=False).encode()).hexdigest()[:12]
     return row
 
 
@@ -135,7 +143,7 @@ def matpool():
     return list(groups.values())
 
 
-def autodl():
+def autodl_catalog():
     html = fetch(BY_ID['autodl']['source_url']).text
     entry = re.search(r'src="(/assets/index-[^"]+\.js)"', html)[1]
     bundle = fetch('https://www.autodl.com'+entry).text
@@ -154,7 +162,7 @@ def autodl():
     return rows
 
 
-def gongji():
+def gongji_catalog():
     soup = BeautifulSoup(fetch(BY_ID['gongji']['source_url']).text, 'html.parser')
     table = soup.find('table')
     if not table or 'GPU 卡型' not in table.get_text():
@@ -169,6 +177,100 @@ def gongji():
     if not rows:
         raise ValueError('Hourly products not found')
     return rows
+
+
+def inventory_request(url, token, *, method='GET', params=None, body=None, gongji=False):
+    """Fixed read-only inventory endpoints; credentials stay in server memory."""
+    headers = {'Content-Type':'application/json'}
+    if gongji:
+        headers.update(token=token, version='1.0.0', timestamp=str(int(time.time()*1000)))
+    else:
+        headers['Authorization'] = token
+    # POST is only used for AutoDL's documented inventory query, never provisioning.
+    r = requests.request(method, url, headers=headers, params=params, json=body, timeout=TIMEOUT)
+    r.raise_for_status()
+    return r.json()
+
+
+def gongji_inventory(data):
+    if str(data.get('code')) != '0000' or not isinstance(data.get('data',{}).get('results'),list):
+        raise ValueError('Inventory authorization or response rejected')
+    rows=[]
+    for item in data['data']['results']:
+        for region in item.get('regions',[]):
+            resource=(region.get('mark') or {}).get('resource') or item
+            count=resource.get('gpu_count',item.get('gpu_count'))
+            stock=region.get('inventory')
+            if type(count) is not int or count<=0 or type(stock) is not int or stock<0:
+                raise ValueError('Inventory unit is missing')
+            gpu=resource.get('gpu_name') or item.get('gpu_name')
+            memory=resource.get('gpu_memory',item.get('gpu_memory'))
+            if not gpu or not isinstance(memory,(float,int)) or memory<=0:
+                raise ValueError('GPU specification is missing')
+            vram=round(memory/count/1024)
+            # API prices are intentionally not converted without a confirmed currency/unit contract.
+            rows.append(product('gongji',gpu,vram,None,status='available' if stock else 'soldout',stock=stock,stock_kind='resource_units',gpu_count_per_unit=count,service_type='deployment',service_label='弹性部署资源',price_label='价格需核实',region=region.get('region_name') or region.get('region') or '以平台为准',configuration=f'每个资源单元 {count} 张 GPU',source_url='https://docs.suanli.cn/api-key/overview',note='库存为官方 API 返回的资源单元数，单元规格以设备配置为准；不将其当作独立机器总数。API 价格单位未与官网报价逐项核对，因此不混用价格，也不计入均价。'))
+    return rows
+
+
+def gongji():
+    token=os.environ.get('GONGJI_API_TOKEN')
+    metadata=dict(auth_configured=bool(token),credential_name='GONGJI_API_TOKEN',setup_url='https://console.suanli.cn/settings/key')
+    try:rows=gongji_catalog()
+    except Exception:
+        if not token:raise
+        rows=[]
+    if not token:
+        return SourceResult(rows,**metadata)
+    try:
+        data=inventory_request('https://openapi.suanli.cn/api/deployment/resource/search',token,gongji=True,params={'task_type':'Deployment','device_type':'GpuDevice'})
+        inventory=gongji_inventory(data)
+        return SourceResult(rows+inventory,**metadata,inventory_mode='live',inventory_note='已接入官方弹性部署资源库存；数量按资源单元展示，报价未核实的资源不计入均价。')
+    except Exception:
+        return SourceResult(rows,**metadata,inventory_mode='auth_error',inventory_note='已配置 API Token，但库存查询未成功。请检查 Token 模式、权限与有效期；已取得的公开报价仍会显示。')
+
+
+AUTODL_REGIONS={'westDC2':'西北企业区','westDC3':'西北B区','beijingDC1':'北京A区','beijingDC2':'北京B区','beijingDC4':'L20专区','beijingDC3':'V100专区','neimengDC1':'内蒙A区','foshanDC1':'佛山区','chongqingDC1':'重庆A区','yangzhouDC1':'3090专区','neimengDC3':'内蒙B区'}
+
+
+def autodl_inventory(data,region,catalog):
+    if data.get('code')!='Success' or not isinstance(data.get('data'),list):
+        raise ValueError('Inventory authorization or response rejected')
+    rows=[]
+    for item in data['data']:
+        for gpu,counts in item.items():
+            stock=counts.get('idle_gpu_num')
+            if type(stock) is not int or stock<0:
+                raise ValueError('Idle GPU count is missing')
+            matches=[r for r in catalog if normalize_name(r['gpu'])==normalize_name(gpu)]
+            sizes={r['vram'] for r in matches}
+            vram=next(iter(sizes)) if len(sizes)==1 else 0
+            rows.append(product('autodl',gpu,vram,None,status='available' if stock else 'soldout',stock=stock,stock_kind='elastic_count',service_type='elastic',service_label='弹性部署',price_label='价格需核实',region=AUTODL_REGIONS[region],source_url='https://www.autodl.com/docs/esd_api_doc/',note='仅为 AutoDL 弹性部署的可调度 GPU 数，不代表普通云服务器库存，可能分布在不同机器。显存按同型号公开标称匹配，未确认的显存留空。此接口没有返回成交价格，不套用普通云服务器价格，不计入均价。'))
+    return rows
+
+
+def autodl():
+    token=os.environ.get('AUTODL_API_TOKEN')
+    metadata=dict(auth_configured=bool(token),credential_name='AUTODL_API_TOKEN',docs_url='https://www.autodl.com/docs/esd_api_doc/')
+    try:catalog=autodl_catalog()
+    except Exception:
+        if not token:raise
+        catalog=[]
+    if not token:
+        return SourceResult(catalog,**metadata,inventory_note='普通云服务器库存需登录核实。官方弹性部署库存可配置开发者 Token，通常需企业认证，且与普通租机库存不同。')
+    regions=[v.strip() for v in os.environ.get('AUTODL_STOCK_REGIONS','westDC2').split(',') if v.strip()]
+    if not regions or any(r not in AUTODL_REGIONS for r in regions):
+        return SourceResult(catalog,**metadata,inventory_mode='auth_error',inventory_note='AUTODL_STOCK_REGIONS 地区配置无效，请使用官方地区标识。')
+    def query(region):
+        data=inventory_request('https://api.autodl.com/api/v1/dev/machine/region/gpu_stock',token,method='POST',body={'region_sign':region})
+        return autodl_inventory(data,region,catalog)
+    try:
+        rows=query(regions[0])
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for part in pool.map(query,regions[1:]):rows.extend(part)
+        return SourceResult(catalog+rows,**metadata,inventory_mode='live',inventory_note='已接入所配置地区的官方弹性部署库存；不代表普通云服务器库存，不混用普通租机价格。')
+    except Exception:
+        return SourceResult(catalog,**metadata,inventory_mode='auth_error',inventory_note='已配置开发者 Token，但弹性部署库存查询未成功。请检查权限、企业认证和 Token 有效期。普通云服务器库存仍需登录核实。')
 
 
 def scnet():
@@ -208,10 +310,11 @@ def collect():
         attempted = utc_now()
         try:
             rows = ADAPTERS[p['id']]()
+            if isinstance(rows,SourceResult):p.update(rows.metadata)
             checked = utc_now()
             live = p['inventory_mode'] == 'live'
             for row in rows:
-                row.update(checked_at=checked, inventory_checked_at=checked if live else None)
+                row.update(checked_at=checked, inventory_checked_at=checked if live and row['status']!='unknown' else None)
             p.update(ok=True, checked_at=checked, attempted_at=attempted, inventory_checked_at=checked if live else None)
             return p, rows
         except Exception:

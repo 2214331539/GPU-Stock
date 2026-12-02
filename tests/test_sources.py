@@ -11,6 +11,10 @@ def response(data=None, text=''):
 
 
 class SourceSemantics(unittest.TestCase):
+    def test_same_s4000_model_has_one_canonical_name(self):
+        for name in ['摩尔线程S4000','摩尔线程 S4000','摩尔线程 MTT S4000']:
+            self.assertEqual(sources.normalize_name(name),'摩尔线程 S4000')
+
     def test_sellable_flag_does_not_invent_a_quantity(self):
         rows = [dict(productName='RTX 4090 / 24GB', price=138, soldOut=False, cpuPerGpu=12, memPerGpu='50'), dict(productName='T4 / 16GB', price=78, soldOut=True, cpuPerGpu=8, memPerGpu='40')]
         with patch.object(sources, 'fetch', return_value=response({'code':200, 'data':{'resources':rows}})):
@@ -81,6 +85,37 @@ class SourceSemantics(unittest.TestCase):
         for p in data['products']:
             if p['provider'] in ['gongji','autodl','scnet','siliconflow']:
                 self.assertIsNone(p['inventory_checked_at'])
+
+    def test_gongji_inventory_keeps_resource_units_and_does_not_guess_price(self):
+        data={'code':'0000','data':{'results':[{'gpu_name':'H20','gpu_count':8,'gpu_memory':786432,'regions':[{'region':'test-1','region_name':'测试机房','mark':{'resource':{'gpu_name':'H20','gpu_count':8,'gpu_memory':786432},'mark':'opaque-signature'},'inventory':2,'price':16416}]}]}}
+        result=sources.gongji_inventory(data)
+        self.assertEqual(result[0]['stock'],2)
+        self.assertEqual(result[0]['gpu_count_per_unit'],8)
+        self.assertEqual(result[0]['vram'],96)
+        self.assertEqual(result[0]['stock_kind'],'resource_units')
+        self.assertIsNone(result[0]['price'])
+        self.assertNotIn('opaque-signature',json.dumps(result))
+
+    def test_private_inventory_failure_never_exposes_credentials_or_promotes_catalog(self):
+        catalog=[sources.product('gongji','RTX 4090',24,1.98)]
+        with patch.dict('os.environ',{'GONGJI_API_TOKEN':'test-secret-not-a-real-token'}),patch.object(sources,'gongji_catalog',return_value=catalog),patch.object(sources,'inventory_request',side_effect=ValueError('test-secret-not-a-real-token')):
+            result=sources.gongji()
+        self.assertEqual(result.metadata['inventory_mode'],'auth_error')
+        self.assertEqual(result[0]['status'],'unknown')
+        self.assertNotIn('test-secret',json.dumps(dict(metadata=result.metadata,rows=result)))
+
+    def test_autodl_elastic_inventory_is_not_ordinary_vm_price_or_stock(self):
+        catalog=[sources.product('autodl','RTX 4090',24,1.98)]
+        data={'code':'Success','data':[{'RTX 4090':{'idle_gpu_num':3,'total_gpu_num':100}}]}
+        with patch.dict('os.environ',{'AUTODL_API_TOKEN':'test-only','AUTODL_STOCK_REGIONS':'westDC2'}),patch.object(sources,'autodl_catalog',return_value=catalog),patch.object(sources,'inventory_request',return_value=data) as query:
+            result=sources.autodl()
+        self.assertEqual(result.metadata['inventory_mode'],'live')
+        self.assertEqual(result[0]['status'],'unknown')
+        self.assertEqual(result[1]['stock_kind'],'elastic_count')
+        self.assertEqual(result[1]['stock'],3)
+        self.assertIsNone(result[1]['price'])
+        self.assertEqual(query.call_args.kwargs['method'],'POST')
+        self.assertTrue(query.call_args.args[0].endswith('/machine/region/gpu_stock'))
 
 
 if __name__ == '__main__':
