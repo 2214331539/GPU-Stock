@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+from urllib.parse import urlencode
 import requests
 from bs4 import BeautifulSoup
 
@@ -185,7 +186,8 @@ def scnet():
         gpu = re.sub(r'\s*显存.*', '', r['goodsName']).strip()
         gpu = re.sub(r'RTX\s*(\d+)', r'RTX \1', gpu)
         spec = r.get('specifications') or {}
-        rows.append(product('scnet', gpu, mem[1], r['price'], region=r.get('centerName') or '以平台为准', price_label='平台当前价', configuration=' · '.join(str(spec[k]) for k in ['processor', 'memory', 'network'] if spec.get(k)), url='https://www.scnet.cn/ui/mall/detail/goods?goodsId='+str(r['goodsId']), note='官方公开商品接口当前价格；可选机房或已上架不代表库存。部分资源需要申请，价格适用条件以官方详情为准。'))
+        query = urlencode(dict(type='base', id=r.get('goodsDisplayId') or r['goodsId'], goodsId=r['goodsId'], goodsName=r['goodsName'], goodsResourceId=r.get('goodsResourceId') or '', resourceType='AI', goodsType='SHARE', goodsResourceType='GPU', purchasingOption=str(r.get('purchasingOption') or 'formal').upper(), clusterId=r.get('clusterId') or '', shopId=r.get('shopId') or '10001'))
+        rows.append(product('scnet', gpu, mem[1], r['price'], region=r.get('centerName') or '以平台为准', price_label='平台当前价', configuration=' · '.join(str(spec[k]) for k in ['processor', 'memory', 'network'] if spec.get(k)), url='https://www.scnet.cn/ui/mall/detail/goods?'+query, note='官方公开商品接口当前价格；可选机房或已上架不代表库存。部分资源需要申请，价格适用条件以官方详情为准。'))
     return rows
 
 

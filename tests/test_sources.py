@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
+from urllib.parse import urlsplit, parse_qs
 from lib import sources
 
 
@@ -59,6 +60,11 @@ class SourceSemantics(unittest.TestCase):
         self.assertEqual(rows[0]['price'], 6.9)
         self.assertEqual(rows[0]['status'], 'unknown')
         self.assertIsNone(rows[0]['inventory_checked_at'])
+        query = parse_qs(urlsplit(rows[0]['url']).query)
+        self.assertEqual(query['type'], ['base'])
+        self.assertEqual(query['goodsId'], ['123'])
+        self.assertEqual(query['id'], ['123'])
+        self.assertEqual(query['goodsType'], ['SHARE'])
 
     def test_partial_outage_does_not_create_new_inventory_timestamps(self):
         def fail():
