@@ -1,6 +1,6 @@
 # GPU Stock
 
-国内云 GPU 商品与空余资源列表：<https://github.com/2214331539/GPU-Stock>。
+在线页面：<https://gpu-stock-ten.vercel.app>。源码仓库：<https://github.com/2214331539/GPU-Stock>。
 
 单页设计：左侧按空余资源或厂商切换，右侧搜索与筛选商品，直接进入官方租用页。没有统计看板、大标题、测算页或预置库存快照。
 
