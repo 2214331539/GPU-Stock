@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventoryState,buildPriceSummary,responseClockOffset} from '../public/market.mjs';
+import {inventoryState,buildPriceSummary,responseClockOffset,refreshDelay} from '../public/market.mjs';
 
 const now = Date.parse('2026-12-02T12:00:00Z');
 const row = (provider, price, extras={}) => ({provider,price,gpu:'RTX 4090',vram:24,currency:'CNY',unit:'卡时',price_label:'按量',status:'available',checked_at:new Date(now).toISOString(),inventory_checked_at:new Date(now).toISOString(),...extras});
@@ -35,4 +35,10 @@ test('a wrong browser clock does not expire current server inventory',()=>{
   const offset=responseClockOffset(new Headers({Date:new Date(now-30000).toUTCString(),Age:'30'}),wrongClock);
   assert.equal(inventoryState(row('a',2),{now:wrongClock+offset}),'available');
   assert.equal(inventoryState(row('a',2),{now:wrongClock}),'stale');
+});
+test('inventory outages retry sooner than the ordinary one-minute refresh',()=>{
+  assert.equal(refreshDelay([],true),10000);
+  assert.equal(refreshDelay([{inventory_mode:'live',ok:false}]),10000);
+  assert.equal(refreshDelay([{inventory_mode:'live',ok:false},{inventory_mode:'live',ok:true}]),20000);
+  assert.equal(refreshDelay([{inventory_mode:'live',ok:true}]),60000);
 });

@@ -1,4 +1,4 @@
-import {inventoryState,buildPriceSummary,responseClockOffset} from './market.mjs';
+import {inventoryState,buildPriceSummary,responseClockOffset,refreshDelay} from './market.mjs';
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon = name => `<svg aria-hidden="true"><use href="#${name}-icon"/></svg>`;
@@ -223,7 +223,7 @@ async function queryStock() {
     failedRequest=true;
   } finally {
     clearTimeout(limit);busy=false;firstLoad=false;render();renderNotes();
-    clearTimeout(timer);timer=setTimeout(queryStock,60000);
+    clearTimeout(timer);timer=setTimeout(queryStock,refreshDelay(providers,failedRequest));
   }
 }
 document.addEventListener('click',e=>{

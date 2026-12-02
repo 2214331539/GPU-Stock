@@ -38,3 +38,11 @@ export function responseClockOffset(headers, clientNow = Date.now()) {
   if (!Number.isFinite(date) || !Number.isFinite(age) || age < 0) return 0;
   return date + age * 1000 - clientNow;
 }
+
+export function refreshDelay(providers, requestFailed=false) {
+  if(requestFailed)return 10000;
+  const live=providers.filter(p=>p.inventory_mode==='live');
+  if(live.length&&live.every(p=>!p.ok))return 10000;
+  if(live.some(p=>!p.ok))return 20000;
+  return 60000;
+}
