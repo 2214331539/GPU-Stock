@@ -1,0 +1,7 @@
+.git
+tests
+test-results
+playwright-report
+__pycache__
+*.png
+*.zip
