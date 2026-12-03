@@ -88,15 +88,28 @@ class SourceSemantics(unittest.TestCase):
             if p['provider'] in ['gongji','autodl','scnet','siliconflow']:
                 self.assertIsNone(p['inventory_checked_at'])
 
-    def test_gongji_inventory_keeps_resource_units_and_does_not_guess_price(self):
+    def test_gongji_inventory_keeps_resource_units_and_converts_original_price(self):
         data={'code':'0000','data':{'results':[{'gpu_name':'H20','gpu_count':8,'gpu_memory':786432,'regions':[{'region':'test-1','region_name':'测试机房','mark':{'resource':{'gpu_name':'H20','gpu_count':8,'gpu_memory':786432},'mark':'opaque-signature'},'inventory':2,'price':16416}]}]}}
         result=sources.gongji_inventory(data)
         self.assertEqual(result[0]['stock'],2)
         self.assertEqual(result[0]['gpu_count_per_unit'],8)
         self.assertEqual(result[0]['vram'],96)
         self.assertEqual(result[0]['stock_kind'],'resource_units')
-        self.assertIsNone(result[0]['price'])
+        self.assertAlmostEqual(result[0]['price'],7.3872)
+        self.assertAlmostEqual(result[0]['resource_hour_price'],59.0976)
         self.assertNotIn('opaque-signature',json.dumps(result))
+
+    def test_gongji_uses_public_original_price_not_private_discount(self):
+        data={'code':'0000','data':{'results':[{'gpu_name':'4090','gpu_count':8,'gpu_memory':196608,'regions':[{'inventory':1,'price':4400,'discount_price':2200}]}]}}
+        row=sources.gongji_inventory(data)[0]
+        self.assertEqual(row['price'],1.98)
+        self.assertEqual(row['resource_hour_price'],15.84)
+        self.assertIn('8 卡/单元',row['service_label'])
+        self.assertTrue(row['url'].endswith('/serverless/create'))
+
+    def test_gongji_missing_price_remains_unknown(self):
+        data={'code':'0000','data':{'results':[{'gpu_name':'4090','gpu_count':1,'gpu_memory':24576,'regions':[{'inventory':1}]}]}}
+        self.assertIsNone(sources.gongji_inventory(data)[0]['price'])
 
     def test_private_inventory_failure_never_exposes_credentials_or_promotes_catalog(self):
         catalog=[sources.product('gongji','RTX 4090',24,1.98)]

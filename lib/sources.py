@@ -254,8 +254,17 @@ def gongji_inventory(data):
             if not gpu or not isinstance(memory,(float,int)) or memory<=0:
                 raise ValueError('GPU specification is missing')
             vram=round(memory/count/1024)
-            # API prices are intentionally not converted without a confirmed currency/unit contract.
-            rows.append(product('gongji',gpu,vram,None,status='available' if stock else 'soldout',stock=stock,stock_kind='resource_units',gpu_count_per_unit=count,service_type='deployment',service_label='弹性部署资源',price_label='价格需核实',region=region.get('region_name') or region.get('region') or '以平台为准',configuration=f'每个资源单元 {count} 张 GPU',source_url='https://docs.suanli.cn/api-key/overview',note='库存为官方 API 返回的资源单元数，单元规格以设备配置为准；不将其当作独立机器总数。API 价格单位未与官网报价逐项核对，因此不混用价格，也不计入均价。'))
+            # The official console converts per-second points to CNY/hour:
+            # points / 1_000_000 * 3600. The resource price covers all GPUs in the unit.
+            # Use the original price, never an account-specific discount, in public averages.
+            points=region.get('price')
+            unit_hour=None
+            card_hour=None
+            if type(points) in (int,float) and points>0:
+                unit_hour=Decimal(str(points))*Decimal(3600)/Decimal(1000000)
+                card_hour=float(unit_hour/count)
+            price_note=f'该 {count} 卡规格原价 ¥{unit_hour:.4f}/资源单元时，除以 {count} 得到单卡小时价；实际按秒计费。' if card_hour is not None else '官方未返回可核实价格，暂不计入均价。'
+            rows.append(product('gongji',gpu,vram,card_hour,status='available' if stock else 'soldout',stock=stock,stock_kind='resource_units',gpu_count_per_unit=count,resource_hour_price=float(unit_hour) if unit_hour is not None else None,service_type='deployment',service_label=f'弹性部署 · {count} 卡/单元',price_label='按量' if card_hour is not None else '价格需核实',region=region.get('region_name') or region.get('region') or '以平台为准',configuration=f'每个资源单元 {count} 张 GPU',url='https://console.suanli.cn/serverless/create',source_url='https://docs.suanli.cn/api-key/overview',note='库存为官方返回的资源单元数；不同卡数规格可能共享资源池，不累计为机器总数。'+price_note))
     return rows
 
 
@@ -276,7 +285,7 @@ def gongji():
             metadata['catalog_ok']=False
         try:
             inventory=gongji_inventory(inventory_future.result())
-            return SourceResult(rows+inventory,**metadata,inventory_ok=True,inventory_mode='live',inventory_note='已接入官方弹性部署资源库存；数量按资源单元展示，报价未核实的资源不计入均价。')
+            return SourceResult(rows+inventory,**metadata,inventory_ok=True,inventory_mode='live',inventory_note='已接入官方资源库存及原价；价格按官网计费单位换算为单卡小时价，库存按资源单元展示。')
         except Exception as error:
             return SourceResult(rows,**metadata,**inventory_failure('gongji',error))
 
