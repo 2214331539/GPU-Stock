@@ -1,5 +1,7 @@
 import json
+import io
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 from types import SimpleNamespace
 from urllib.parse import urlsplit, parse_qs
@@ -98,11 +100,36 @@ class SourceSemantics(unittest.TestCase):
 
     def test_private_inventory_failure_never_exposes_credentials_or_promotes_catalog(self):
         catalog=[sources.product('gongji','RTX 4090',24,1.98)]
-        with patch.dict('os.environ',{'GONGJI_API_TOKEN':'test-secret-not-a-real-token'}),patch.object(sources,'gongji_catalog',return_value=catalog),patch.object(sources,'inventory_request',side_effect=ValueError('test-secret-not-a-real-token')):
+        logs=io.StringIO()
+        with redirect_stdout(logs),patch.dict('os.environ',{'GONGJI_API_TOKEN':'test-secret-not-a-real-token'}),patch.object(sources,'gongji_catalog',return_value=catalog),patch.object(sources,'inventory_request',side_effect=ValueError('test-secret-not-a-real-token')):
             result=sources.gongji()
-        self.assertEqual(result.metadata['inventory_mode'],'auth_error')
+        self.assertEqual(result.metadata['inventory_mode'],'inventory_error')
         self.assertEqual(result[0]['status'],'unknown')
         self.assertNotIn('test-secret',json.dumps(dict(metadata=result.metadata,rows=result)))
+        self.assertNotIn('test-secret',logs.getvalue())
+
+    def test_transport_failure_retries_and_does_not_report_an_expired_token(self):
+        with patch.object(sources.requests,'request',side_effect=sources.requests.ReadTimeout('private-token')),patch.object(sources.time,'sleep'):
+            with self.assertRaises(sources.InventoryQueryError) as raised:
+                sources.inventory_request('https://openapi.suanli.cn/api/deployment/resource/search','private-token',gongji=True)
+        self.assertEqual(raised.exception.kind,'timeout')
+        self.assertNotIn('private-token',str(raised.exception))
+
+    def test_explicit_authorization_rejection_is_not_retried(self):
+        with patch.object(sources.requests,'request',return_value=SimpleNamespace(status_code=401)) as query:
+            with self.assertRaises(sources.InventoryQueryError) as raised:
+                sources.inventory_request('https://openapi.suanli.cn/api/deployment/resource/search','private-token',gongji=True)
+        self.assertEqual(raised.exception.kind,'auth')
+        self.assertEqual(query.call_count,1)
+
+    def test_broken_price_page_does_not_remove_verified_gongji_inventory(self):
+        data={'code':'0000','data':{'results':[{'gpu_name':'H20','gpu_count':1,'gpu_memory':98304,'regions':[{'inventory':2}]}]}}
+        with patch.dict('os.environ',{'GONGJI_API_TOKEN':'test-only'}),patch.object(sources,'gongji_catalog',side_effect=ValueError('price page changed')),patch.object(sources,'inventory_request',return_value=data):
+            rows=sources.gongji()
+        self.assertEqual(rows.metadata['inventory_mode'],'live')
+        self.assertTrue(rows.metadata['inventory_ok'])
+        self.assertFalse(rows.metadata['catalog_ok'])
+        self.assertEqual(rows[0]['stock'],2)
 
     def test_autodl_elastic_inventory_is_not_ordinary_vm_price_or_stock(self):
         catalog=[sources.product('autodl','RTX 4090',24,1.98)]

@@ -179,17 +179,63 @@ def gongji_catalog():
     return rows
 
 
+class InventoryQueryError(Exception):
+    def __init__(self, kind, status_code=None):
+        super().__init__(kind)
+        self.kind = kind
+        self.status_code = status_code
+
+
+def inventory_failure(provider, error):
+    """Report only fixed error categories; exception text can contain credentials."""
+    kind = error.kind if isinstance(error, InventoryQueryError) else 'invalid_response'
+    status = error.status_code if isinstance(error, InventoryQueryError) else None
+    notes = {
+        'auth': '官方接口拒绝授权，请检查 Token 权限与有效期。',
+        'timeout': '连接官方库存接口超时，正在自动重试；并不表示售罄或 Token 失效。',
+        'connection': '暂时无法连接官方库存接口，正在自动重试。',
+        'rate_limit': '官方库存接口限制了查询频率，稍后自动重试。',
+        'upstream': '官方库存接口暂时不可用，稍后自动重试。',
+        'invalid_response': '官方库存响应未通过校验，库存暂待核实，稍后自动重试。',
+    }
+    print(json.dumps(dict(event='gpu_inventory_failed', provider=provider, error_kind=kind,
+                          error_type=type(error).__name__, status_code=status)), flush=True)
+    return dict(inventory_ok=False, inventory_mode='auth_error' if kind == 'auth' else 'inventory_error',
+                inventory_error_kind=kind, inventory_http_status=status, inventory_note=notes[kind])
+
+
 def inventory_request(url, token, *, method='GET', params=None, body=None, gongji=False):
     """Fixed read-only inventory endpoints; credentials stay in server memory."""
     headers = {'Content-Type':'application/json'}
-    if gongji:
-        headers.update(token=token, version='1.0.0', timestamp=str(int(time.time()*1000)))
-    else:
+    if not gongji:
         headers['Authorization'] = token
     # POST is only used for AutoDL's documented inventory query, never provisioning.
-    r = requests.request(method, url, headers=headers, params=params, json=body, timeout=TIMEOUT)
-    r.raise_for_status()
-    return r.json()
+    for attempt in range(2):
+        if gongji:
+            headers.update(token=token, version='1.0.0', timestamp=str(int(time.time()*1000)))
+        try:
+            r = requests.request(method, url, headers=headers, params=params, json=body, timeout=(4, 12))
+        except (requests.Timeout, requests.ConnectionError) as error:
+            if attempt == 0:
+                time.sleep(.25)
+                continue
+            raise InventoryQueryError('timeout' if isinstance(error, requests.Timeout) else 'connection') from None
+        if r.status_code in (401, 403):
+            raise InventoryQueryError('auth', r.status_code)
+        if r.status_code == 429:
+            raise InventoryQueryError('rate_limit', r.status_code)
+        if r.status_code >= 500 and attempt == 0:
+            time.sleep(.25)
+            continue
+        if r.status_code != 200:
+            raise InventoryQueryError('upstream', r.status_code)
+        try:
+            data = r.json()
+        except ValueError:
+            raise InventoryQueryError('invalid_response') from None
+        if not isinstance(data, dict):
+            raise InventoryQueryError('invalid_response')
+        return data
 
 
 def gongji_inventory(data):
@@ -216,18 +262,23 @@ def gongji_inventory(data):
 def gongji():
     token=os.environ.get('GONGJI_API_TOKEN')
     metadata=dict(auth_configured=bool(token),credential_name='GONGJI_API_TOKEN',setup_url='https://console.suanli.cn/settings/key')
-    try:rows=gongji_catalog()
-    except Exception:
-        if not token:raise
-        rows=[]
     if not token:
-        return SourceResult(rows,**metadata)
-    try:
-        data=inventory_request('https://openapi.suanli.cn/api/deployment/resource/search',token,gongji=True,params={'task_type':'Deployment','device_type':'GpuDevice'})
-        inventory=gongji_inventory(data)
-        return SourceResult(rows+inventory,**metadata,inventory_mode='live',inventory_note='已接入官方弹性部署资源库存；数量按资源单元展示，报价未核实的资源不计入均价。')
-    except Exception:
-        return SourceResult(rows,**metadata,inventory_mode='auth_error',inventory_note='已配置 API Token，但库存查询未成功。请检查 Token 模式、权限与有效期；已取得的公开报价仍会显示。')
+        return SourceResult(gongji_catalog(),**metadata)
+    # Inventory must not wait for a slow or unavailable public price page.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        catalog_future=pool.submit(gongji_catalog)
+        inventory_future=pool.submit(inventory_request,'https://openapi.suanli.cn/api/deployment/resource/search',token,gongji=True,params={'task_type':'Deployment','device_type':'GpuDevice'})
+        try:
+            rows=catalog_future.result()
+            metadata['catalog_ok']=True
+        except Exception:
+            rows=[]
+            metadata['catalog_ok']=False
+        try:
+            inventory=gongji_inventory(inventory_future.result())
+            return SourceResult(rows+inventory,**metadata,inventory_ok=True,inventory_mode='live',inventory_note='已接入官方弹性部署资源库存；数量按资源单元展示，报价未核实的资源不计入均价。')
+        except Exception as error:
+            return SourceResult(rows,**metadata,**inventory_failure('gongji',error))
 
 
 AUTODL_REGIONS={'westDC2':'西北企业区','westDC3':'西北B区','beijingDC1':'北京A区','beijingDC2':'北京B区','beijingDC4':'L20专区','beijingDC3':'V100专区','neimengDC1':'内蒙A区','foshanDC1':'佛山区','chongqingDC1':'重庆A区','yangzhouDC1':'3090专区','neimengDC3':'内蒙B区'}
@@ -268,9 +319,9 @@ def autodl():
         rows=query(regions[0])
         with ThreadPoolExecutor(max_workers=4) as pool:
             for part in pool.map(query,regions[1:]):rows.extend(part)
-        return SourceResult(catalog+rows,**metadata,inventory_mode='live',inventory_note='已接入所配置地区的官方弹性部署库存；不代表普通云服务器库存，不混用普通租机价格。')
-    except Exception:
-        return SourceResult(catalog,**metadata,inventory_mode='auth_error',inventory_note='已配置开发者 Token，但弹性部署库存查询未成功。请检查权限、企业认证和 Token 有效期。普通云服务器库存仍需登录核实。')
+        return SourceResult(catalog+rows,**metadata,inventory_ok=True,inventory_mode='live',inventory_note='已接入所配置地区的官方弹性部署库存；不代表普通云服务器库存，不混用普通租机价格。')
+    except Exception as error:
+        return SourceResult(catalog,**metadata,**inventory_failure('autodl',error))
 
 
 def scnet():

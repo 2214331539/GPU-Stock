@@ -8,8 +8,8 @@ from lib.sources import collect
 
 
 def cache_policy(data):
-    live=[p for p in data['providers'] if p['inventory_mode']=='live']
-    successful=sum(bool(p['ok']) for p in live)
+    live=[p for p in data['providers'] if p['inventory_mode']=='live' or p.get('auth_configured') is True]
+    successful=sum(bool(p['ok']) and p.get('inventory_ok') is not False and p['inventory_mode']=='live' for p in live)
     if not live or not successful:return 'no-store'
     if successful<len(live):return 'public, max-age=0, s-maxage=10, stale-while-revalidate=5'
     return 'public, max-age=0, s-maxage=45, stale-while-revalidate=15'

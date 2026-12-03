@@ -42,3 +42,9 @@ test('inventory outages retry sooner than the ordinary one-minute refresh',()=>{
   assert.equal(refreshDelay([{inventory_mode:'live',ok:false},{inventory_mode:'live',ok:true}]),20000);
   assert.equal(refreshDelay([{inventory_mode:'live',ok:true}]),60000);
 });
+
+test('a successful catalog cannot hide an authenticated inventory outage',()=>{
+  const failed={inventory_mode:'inventory_error',auth_configured:true,ok:true,inventory_ok:false};
+  assert.equal(refreshDelay([failed]),10000);
+  assert.equal(refreshDelay([failed,{inventory_mode:'live',ok:true}]),20000);
+});

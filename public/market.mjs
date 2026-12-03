@@ -41,8 +41,9 @@ export function responseClockOffset(headers, clientNow = Date.now()) {
 
 export function refreshDelay(providers, requestFailed=false) {
   if(requestFailed)return 10000;
-  const live=providers.filter(p=>p.inventory_mode==='live');
-  if(live.length&&live.every(p=>!p.ok))return 10000;
-  if(live.some(p=>!p.ok))return 20000;
+  const live=providers.filter(p=>p.inventory_mode==='live'||p.auth_configured===true);
+  const failed=p=>!p.ok||p.inventory_ok===false||['auth_error','inventory_error'].includes(p.inventory_mode);
+  if(live.length&&live.every(failed))return 10000;
+  if(live.some(failed))return 20000;
   return 60000;
 }

@@ -13,3 +13,9 @@ class CachePolicy(unittest.TestCase):
     def test_partial_inventory_outage_uses_a_short_recovery_window(self):
         data={'providers':[{'inventory_mode':'live','ok':True},{'inventory_mode':'live','ok':False}]}
         self.assertIn('s-maxage=10',cache_policy(data))
+
+    def test_authenticated_inventory_error_does_not_disappear_from_cache_health(self):
+        failure={'inventory_mode':'inventory_error','ok':True,'auth_configured':True,'inventory_ok':False}
+        healthy={'inventory_mode':'live','ok':True}
+        self.assertEqual(cache_policy({'providers':[failure]}),'no-store')
+        self.assertIn('s-maxage=10',cache_policy({'providers':[failure,healthy]}))
