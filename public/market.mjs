@@ -6,6 +6,12 @@ export function inventoryState(row, {now = Date.now(), freshness = 180, requestF
   return row.status;
 }
 
+// A dated available record stays useful even when its live verification expires.
+// Unknown inventory and last-known sold-out resources never enter this list.
+export function hasAvailableRecord(row) {
+  return row.status === 'available' && Number.isFinite(Date.parse(row.inventory_checked_at));
+}
+
 // Each provider contributes one public hourly quote to a model/VRAM group.
 // Counts are providers, never GPUs, hosts, driver variants, or regions.
 export function buildPriceSummary(rows, {scope = 'public', now = Date.now(), freshness = 180, requestFailed = false} = {}) {

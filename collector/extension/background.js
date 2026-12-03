@@ -81,7 +81,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
       await chrome.storage.local.set({targets:[],last:null});
       await chrome.alarms.clear(ALARM);
       await chrome.action.setBadgeText({text:''});
-      return {ok:true,message:'已停止同步。线上旧库存将在有效期后退出。'};
+      return {ok:true,message:'已停止同步。看板将保留最近库存记录及采集时间。'};
     }
     return {ok:false,message:'不支持的操作'};
   })().then(reply).catch(error=>reply({ok:false,message:error.message}));

@@ -100,5 +100,17 @@ class LiveUpdates(unittest.TestCase):
         self.page.evaluate("document.getElementById('refresh-button').click()")
         self.page.wait_for_function("document.querySelector('.stock.available')!==null")
 
+    def test_expired_stock_keeps_quantity_in_available_list(self):
+        self.rows=self.rows[:3]
+        self.rows[0].update(stock=2,inventory_checked_at='2026-01-01T00:00:00Z')
+        self.rows[1].update(stock=0,status='soldout')
+        self.rows[2].update(stock=None,status='unknown',inventory_checked_at=None)
+        self.page.goto(self.origin)
+        self.page.locator('.product').first.wait_for()
+        self.assertEqual(self.page.locator('.product').count(),1)
+        self.assertIn('上次库存',self.page.locator('#results').inner_text())
+        self.assertIn('2 卡可租',self.page.locator('#results').inner_text())
+        self.assertNotIn('更新延迟，待核实',self.page.locator('#results').inner_text())
+
 
 if __name__=='__main__':unittest.main()

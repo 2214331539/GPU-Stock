@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {inventoryState,buildPriceSummary,responseClockOffset,refreshDelay} from '../public/market.mjs';
+import {inventoryState,hasAvailableRecord,buildPriceSummary,responseClockOffset,refreshDelay} from '../public/market.mjs';
 
 const now = Date.parse('2026-12-02T12:00:00Z');
 const row = (provider, price, extras={}) => ({provider,price,gpu:'RTX 4090',vram:24,currency:'CNY',unit:'卡时',price_label:'按量',status:'available',checked_at:new Date(now).toISOString(),inventory_checked_at:new Date(now).toISOString(),...extras});
@@ -51,4 +51,14 @@ test('a successful catalog cannot hide an authenticated inventory outage',()=>{
 
 test('browser snapshots are polled before the source snapshot can age out',()=>{
   assert.equal(refreshDelay([{inventory_mode:'live',ok:true,browser_capture:true}]),30000);
+});
+
+test('historical available stock remains displayable without becoming live inventory',()=>{
+  const historical=row('autodl',2,{inventory_checked_at:new Date(now-3600000).toISOString(),source_ok:false});
+  assert(hasAvailableRecord(historical));
+  assert.equal(inventoryState(historical,{now}),'stale');
+  assert(!hasAvailableRecord({...historical,status:'soldout',stock:0}));
+  assert(!hasAvailableRecord({...historical,status:'unknown'}));
+  assert(!hasAvailableRecord({...historical,inventory_checked_at:null}));
+  assert.deepEqual(buildPriceSummary([historical],{scope:'available',now}),[]);
 });

@@ -40,10 +40,14 @@ class BrowserStockTests(unittest.TestCase):
         self.assertEqual(rows[0]['inventory_checked_at'],checked)
         self.assertEqual(rows[0]['checked_at'],checked)
 
-    def test_expired_snapshot_never_promotes_catalog_inventory(self):
-        value={'provider':'autodl','received_at':(datetime.now(timezone.utc)-timedelta(seconds=181)).isoformat(),'rows':[]}
+    def test_expired_snapshot_retains_original_stock_and_timestamp(self):
+        stamp=(datetime.now(timezone.utc)-timedelta(hours=12)).isoformat()
+        value={'provider':'autodl','received_at':stamp,'rows':[{'source_id':'test-machine','gpu':'RTX 4090','vram':24,'stock':2,'price':1.98}]}
         with patch.object(browser_stock,'configured',return_value=True),patch.object(browser_stock,'read_snapshot',return_value=value):
-            self.assertIsNone(browser_stock.browser_rows('autodl',[],sources.product))
+            rows,checked=browser_stock.browser_rows('autodl',[],sources.product)
+        self.assertEqual(rows[0]['stock'],2)
+        self.assertEqual(rows[0]['inventory_checked_at'],stamp)
+        self.assertEqual(checked,stamp)
 
     def test_scnet_price_requires_same_public_commodity_id(self):
         checked=datetime.now(timezone.utc).isoformat()

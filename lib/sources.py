@@ -320,9 +320,9 @@ def autodl():
     captured=browser_rows('autodl',catalog,product)
     if captured:
         rows,checked=captured
-        return SourceResult(catalog+rows,**metadata,inventory_ok=True,inventory_mode='live',inventory_checked_at=checked,browser_capture=True,inventory_note='已接入普通浏览器内的租机库存及公开原价；仅覆盖最近同步的筛选结果，关闭浏览器后库存会过期。')
+        return SourceResult(catalog+rows,**metadata,inventory_ok=True,inventory_mode='live',inventory_checked_at=checked,browser_capture=True,inventory_note='已接入普通浏览器内的租机库存及公开原价；仅覆盖最近同步的筛选结果，停止同步后保留最近库存和采集时间。')
     if not token:
-        return SourceResult(catalog,**metadata,browser_capture_configured=browser_configured(),inventory_note='普通云服务器库存等待普通浏览器同步；登录后在采集扩展中开启同步。关闭浏览器或超过 3 分钟未同步时，库存恢复为待核实。')
+        return SourceResult(catalog,**metadata,browser_capture_configured=browser_configured(),inventory_note='普通云服务器库存等待普通浏览器同步；登录后在采集扩展中开启同步。停止同步后显示最近库存和采集时间。')
     regions=[v.strip() for v in os.environ.get('AUTODL_STOCK_REGIONS','westDC2').split(',') if v.strip()]
     if not regions or any(r not in AUTODL_REGIONS for r in regions):
         return SourceResult(catalog,**metadata,inventory_mode='auth_error',inventory_note='AUTODL_STOCK_REGIONS 地区配置无效，请使用官方地区标识。')

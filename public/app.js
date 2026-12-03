@@ -1,4 +1,4 @@
-import {inventoryState,buildPriceSummary,responseClockOffset,refreshDelay} from './market.mjs';
+import {inventoryState,hasAvailableRecord,buildPriceSummary,responseClockOffset,refreshDelay} from './market.mjs';
 import {mergeProviderUpdate,patchChildren} from './live-state.mjs';
 const $ = id => document.getElementById(id);
 const resultMarkup={set value(markup){patchChildren($('results'),markup);}};
@@ -32,8 +32,7 @@ function stateOf(row) {
   return inventoryState(row,{now:serverNow(),freshness,requestFailed:failedRequest});
 }
 function stockText(row) {
-  const status = stateOf(row);
-  if (status === 'stale') return '更新延迟，待核实';
+  const status = row.status;
   if (row.stock_kind === 'level' && row.stock_label) return row.stock_label;
   if (status === 'unknown') return '库存待核实';
   if (status === 'soldout') return '已售罄';
@@ -49,12 +48,14 @@ function readFilters() {
 function matchingRows() {
   const f = readFilters();
   const rows = products.filter(row => {
-    if (selectedProvider === 'available') { if (stateOf(row) !== 'available') return false; }
+    if (selectedProvider === 'available') { if (!hasAvailableRecord(row)) return false; }
     else if (row.provider !== selectedProvider) return false;
     if (f.gpu !== 'all' && row.gpu !== f.gpu) return false;
     if (row.vram < f.memory) return false;
     if (f.region !== 'all' && row.region !== f.region) return false;
-    if (selectedProvider !== 'available' && f.stock !== 'all' && stateOf(row) !== f.stock) return false;
+    if (selectedProvider !== 'available' && f.stock !== 'all') {
+      if(f.stock==='historical' ? stateOf(row)!=='stale' : f.stock==='available' ? !hasAvailableRecord(row) : row.status!==f.stock)return false;
+    }
     if (f.q && !`${row.gpu} ${row.vram} ${provider(row.provider).name} ${row.configuration} ${row.region}`.toLowerCase().includes(f.q)) return false;
     return true;
   });
@@ -86,7 +87,7 @@ function renderNavigation() {
   $('main-content').dataset.view=selectedProvider;
   $('results').setAttribute('aria-label', selectedProvider==='averages'?'型号与显存均价':selectedProvider==='inventory'?'厂商库存接入情况':'GPU 商品列表');
   $('results').dataset.view=selectedProvider;
-  document.querySelector('.list-footer').textContent=selectedProvider==='averages'?'均价仅为当前已接入厂商的样本参考，不代表全市场，也不含存储与流量费用。':selectedProvider==='inventory'?'有货状态、卡数、资源单元数分别展示。需鉴权的接口仅在服务器读取 Token。':'显示查询时的可租状态，最终配置、余量与费用以厂商下单页为准。';
+  document.querySelector('.list-footer').textContent=selectedProvider==='averages'?'均价仅为当前已接入厂商的样本参考，不代表全市场，也不含存储与流量费用。':selectedProvider==='inventory'?'有货状态、卡数、资源单元数分别展示。需鉴权的接口仅在服务器读取 Token。':'保留最近库存记录；上次库存按标注时间展示，实际余量与费用以官网为准。';
   let notice = '';
   if (p) notice = p.ok === false ? (p.error || '暂时无法连接官方来源，稍后自动重试。') : p.inventory_mode && p.inventory_mode !== 'live' ? p.inventory_note : '';
   $('provider-notice').textContent = notice;
@@ -98,11 +99,11 @@ function renderUpdates() {
   const node = $('update-status');
   if (firstLoad) node.textContent = '正在查询官方库存…';
   else if (busy) node.textContent = '正在后台更新，已显示的结果可继续使用';
-  else if (failedRequest) node.textContent = '连接暂时中断，稍后自动重试；旧库存已退出空余列表';
-  else if (failedProviders.length) node.textContent = '部分厂商查询暂不可用，稍后自动重试';
-  else if (staleLive) node.textContent = '部分库存已过期，正在等待下一次更新';
+  else if (failedRequest) node.textContent = '正在重连，继续显示最近库存记录';
+  else if (failedProviders.length) node.textContent = '已保留最近结果，未完成的来源会自动重试';
+  else if (staleLive) node.textContent = '显示最近库存记录，后台自动更新';
   else node.textContent = `每分钟自动更新 · 查询于 ${time(generatedAt)}`;
-  node.classList.toggle('offline-message', failedRequest || failedProviders.length > 0 || staleLive);
+  node.classList.remove('offline-message');
   $('refresh-button').disabled = false;
   $('refresh-button').classList.toggle('refreshing', busy);
   $('refresh-button').querySelector('span').textContent = busy ? '查询中' : '刷新';
@@ -142,7 +143,7 @@ function renderRows() {
     resultMarkup.value = slice.map(row => {
       const s = stateOf(row), detailsOpen = expanded.has(row.id);
       const kind = row.price_label === '按量' ? '按量计费' : row.price_label === '起' ? '起步价' : row.price_label;
-      return `<article class="product" data-id="${esc(row.id)}"><div class="product-main"><h2 class="product-title"><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.gpu)} · ${row.vram>0?row.vram+' GB':'显存待核实'}</a></h2><div class="product-meta"><span class="provider-name">${esc(provider(row.provider).name)}</span><span>${esc(row.region)}</span><span>${esc(row.service_label || kind)}</span></div></div><div class="product-aside"><div class="product-price">${row.price==null?'<span class="price-pending">价格待核实</span>':`<span class="currency">¥</span>${price(row.price)}<span class="unit">/ 卡时${row.price_label==='起'?' 起':''}</span>`}</div><div class="stock ${s}"><span class="stock-label">库存</span><strong>${esc(stockText(row))}</strong></div></div><div class="product-actions"><div class="product-update"><span class="${s==='stale'?'product-expired':''}">${s==='stale'?'上次成功查询':'查询于'} ${fullTime(row.inventory_checked_at || row.checked_at)}</span><button class="details-toggle" data-detail="${esc(row.id)}" aria-expanded="${detailsOpen}" aria-controls="detail-${esc(row.id)}">说明${icon('chevron')}</button></div><a class="rent-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${s==='available'?'前往租用':'查看商品'}${icon('arrow')}</a></div><div class="product-details" id="detail-${esc(row.id)}"${detailsOpen?'':' hidden'}>${row.configuration?`配置：${esc(row.configuration)}<br>`:''}${esc(row.note)}${row.member_price!=null?`<br>会员参考价：¥${price(row.member_price)}/卡时，需具备相应资格。`:''}<br><a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">查看官方来源${icon('arrow')}</a></div></article>`;
+      return `<article class="product" data-id="${esc(row.id)}"><div class="product-main"><h2 class="product-title"><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.gpu)} · ${row.vram>0?row.vram+' GB':'显存待核实'}</a></h2><div class="product-meta"><span class="provider-name">${esc(provider(row.provider).name)}</span><span>${esc(row.region)}</span><span>${esc(row.service_label || kind)}</span></div></div><div class="product-aside"><div class="product-price">${row.price==null?'<span class="price-pending">价格待核实</span>':`<span class="currency">¥</span>${price(row.price)}<span class="unit">/ 卡时${row.price_label==='起'?' 起':''}</span>`}</div><div class="stock ${s}"><span class="stock-label">${s==='stale'?'上次库存':'库存'}</span><strong>${esc(stockText(row))}</strong></div></div><div class="product-actions"><div class="product-update"><span class="${s==='stale'?'product-expired':''}">${s==='stale'?'采集于':'查询于'} ${fullTime(row.inventory_checked_at || row.checked_at)}</span><button class="details-toggle" data-detail="${esc(row.id)}" aria-expanded="${detailsOpen}" aria-controls="detail-${esc(row.id)}">说明${icon('chevron')}</button></div><a class="rent-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${s==='available'?'前往租用':'查看商品'}${icon('arrow')}</a></div><div class="product-details" id="detail-${esc(row.id)}"${detailsOpen?'':' hidden'}>${row.configuration?`配置：${esc(row.configuration)}<br>`:''}${esc(row.note)}${row.member_price!=null?`<br>会员参考价：¥${price(row.member_price)}/卡时，需具备相应资格。`:''}<br><a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">查看官方来源${icon('arrow')}</a></div></article>`;
     }).join('');
   }
   $('pagination').hidden = pages<=1 || firstLoad;
@@ -166,18 +167,19 @@ function renderAverages() {
   $('export-averages').disabled=!currentAverages.length;
   $('results').setAttribute('aria-busy',String(firstLoad));
   if(!slice.length){resultMarkup.value=`<div class="empty"><h2>${firstLoad?'正在查询报价':averageScope==='available'?'暂无已核实有货的有效价格样本':'暂无有效报价样本'}</h2><p>可调整筛选条件或切换统计口径。没有价格或尚未核实的价格不会被记为零。</p></div>`;}
-  else resultMarkup.value=`<div class="summary-table-wrap"><table class="summary-table"><thead><tr><th>型号 / 单卡显存</th><th>均价 · 元/卡时</th><th>最低–最高</th><th>样本厂商</th><th>报价明细</th></tr></thead><tbody>${slice.map(group=>`<tr class="summary-row" data-group="${esc(group.key)}"><td><strong>${esc(group.gpu)}</strong><span class="summary-memory">${group.vram} GB</span></td><td class="mean-price">¥${price(group.mean)}</td><td class="summary-range">¥${price(group.min)}–${price(group.max)}</td><td>${group.providerCount} 家</td><td><button class="details-toggle" data-summary="${esc(group.key)}" aria-expanded="${expandedSummaries.has(group.key)}">查看${icon('chevron')}</button></td></tr>${expandedSummaries.has(group.key)?`<tr class="summary-expanded"><td colspan="5"><div class="summary-samples">${group.samples.map(sample=>`<a href="${esc(sample.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(provider(sample.provider).name)}</span><span>¥${price(sample.price)}/卡时${sample.price_label==='起'?' 起':''}</span><span class="sample-stock ${stateOf(sample)}">${esc(stockText(sample))}</span>${icon('arrow')}</a>`).join('')}</div><p class="sample-method">每家厂商仅取当前范围内最低公开报价，${group.quoteCount} 条原始报价归并为 ${group.providerCount} 家厂商样本。${group.hasStartingPrice?'本组含起步价。':''}</p></td></tr>`:''}`).join('')}</tbody></table></div>`;
+  else resultMarkup.value=`<div class="summary-table-wrap"><table class="summary-table"><thead><tr><th>型号 / 单卡显存</th><th>均价 · 元/卡时</th><th>最低–最高</th><th>样本厂商</th><th>报价明细</th></tr></thead><tbody>${slice.map(group=>`<tr class="summary-row" data-group="${esc(group.key)}"><td><strong>${esc(group.gpu)}</strong><span class="summary-memory">${group.vram} GB</span></td><td class="mean-price">¥${price(group.mean)}</td><td class="summary-range">¥${price(group.min)}–${price(group.max)}</td><td>${group.providerCount} 家</td><td><button class="details-toggle" data-summary="${esc(group.key)}" aria-expanded="${expandedSummaries.has(group.key)}">查看${icon('chevron')}</button></td></tr>${expandedSummaries.has(group.key)?`<tr class="summary-expanded"><td colspan="5"><div class="summary-samples">${group.samples.map(sample=>`<a href="${esc(sample.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(provider(sample.provider).name)}</span><span>¥${price(sample.price)}/卡时${sample.price_label==='起'?' 起':''}</span><span class="sample-stock ${stateOf(sample)}">${stateOf(sample)==='stale'?'上次：':''}${esc(stockText(sample))}</span>${icon('arrow')}</a>`).join('')}</div><p class="sample-method">每家厂商仅取当前范围内最低公开报价，${group.quoteCount} 条原始报价归并为 ${group.providerCount} 家厂商样本。${group.hasStartingPrice?'本组含起步价。':''}</p></td></tr>`:''}`).join('')}</tbody></table></div>`;
   $('pagination').hidden=pages<=1||firstLoad;$('page-label').textContent=`${page} / ${pages}`;$('prev-page').disabled=page<=1;$('next-page').disabled=page>=pages;
 }
 
 function renderInventory() {
   $('pagination').hidden=true;
   $('results').setAttribute('aria-busy',String(firstLoad));
-  resultMarkup.value=`<div class="inventory-intro">可租数量与有货状态已接入的厂商会列在空余列表。需要授权或未开放余量的厂商，仅展示公开报价。</div><div class="inventory-table">${providers.map(p=>{
+  resultMarkup.value=`<div class="inventory-intro">显示各来源的最近采集状态。同步中断时保留上次库存和时间，新数据到达后自动替换。</div><div class="inventory-table">${providers.map(p=>{
     const live=p.ok&&p.inventory_mode==='live'&&!failedRequest&&p.inventory_checked_at&&serverNow()-Date.parse(p.inventory_checked_at)<=freshness*1000;
-    const label=p.pending?'正在查询':p.ok===false?'来源连接失败':p.inventory_mode==='live'?live?(p.browser_capture?'已同步浏览器资源状态':p.id==='gpufree'?'已接入有货状态':p.id==='gongji'?'已接入资源单元库存':p.id==='autodl'?'已接入弹性 GPU 库存':'已接入可租数量'):'库存待更新':p.inventory_mode==='auth_error'?'官方接口拒绝授权':p.inventory_mode==='inventory_error'?'库存查询暂不可用':p.browser_capture_configured?'等待浏览器同步':p.id==='siliconflow'?'未公开 GPU 直租库存':p.id==='scnet'?'未公开可核实余量':'待配置库存授权';
+    const hasRecord=products.some(row=>row.provider===p.id&&Number.isFinite(Date.parse(row.inventory_checked_at)));
+    const label=p.pending?'正在查询':!live&&hasRecord?'显示最近库存记录':p.ok===false?'来源连接失败':p.inventory_mode==='live'?live?(p.browser_capture?'已同步浏览器资源状态':p.id==='gpufree'?'已接入有货状态':p.id==='gongji'?'已接入资源单元库存':p.id==='autodl'?'已接入弹性 GPU 库存':'已接入可租数量'):'显示最近库存记录':p.inventory_mode==='auth_error'?'官方接口拒绝授权':p.inventory_mode==='inventory_error'?'库存查询暂不可用':p.browser_capture_configured?'等待浏览器同步':p.id==='siliconflow'?'未公开 GPU 直租库存':p.id==='scnet'?'未公开可核实余量':'待配置库存授权';
     const available=products.filter(row=>row.provider===p.id&&stateOf(row)==='available').length;
-    return `<article class="inventory-provider"><div class="inventory-provider-heading"><strong>${esc(p.name)}</strong><span class="inventory-connection ${live?'connected':''}">${label}</span></div><p>${esc(p.inventory_note || '正在查询官方来源。')}</p><div class="inventory-provider-footer"><span>${live?`最近核实 ${fullTime(p.inventory_checked_at)} · ${available} 项可租规格`:p.catalog_ok===false?'公开报价暂不可用；库存待核实':p.ok?`公开报价查询于 ${fullTime(p.checked_at)}`:'未核实库存'}</span><button class="inventory-browse" data-provider="${esc(p.id)}">查看商品${icon('arrow')}</button></div>${p.credential_name?`<details class="credential-help"><summary>如何接入库存</summary><p>将 <code>${esc(p.credential_name)}</code> 配置为 Vercel Production Secret，重新部署后生效。不需要把密码或 Token 发到聊天或填在本站。</p><div><a href="${esc(p.setup_url || p.docs_url || p.url)}" target="_blank" rel="noopener noreferrer">官方 Token 说明${icon('arrow')}</a><a href="https://vercel.com/pand7706-6326/gpu-stock/settings/environment-variables" target="_blank" rel="noopener noreferrer">Vercel 环境变量${icon('arrow')}</a></div></details>`:''}</article>`;
+    return `<article class="inventory-provider"><div class="inventory-provider-heading"><strong>${esc(p.name)}</strong><span class="inventory-connection ${live?'connected':''}">${label}</span></div><p>${esc(p.inventory_note || '正在查询官方来源。')}</p><div class="inventory-provider-footer"><span>${live?`最近核实 ${fullTime(p.inventory_checked_at)} · ${available} 项可租规格`:hasRecord?`库存采集于 ${fullTime(products.filter(row=>row.provider===p.id&&row.inventory_checked_at).map(row=>row.inventory_checked_at).sort().at(-1))}`:p.catalog_ok===false?'暂无公开报价记录':p.ok?`公开报价查询于 ${fullTime(p.checked_at)}`:'未核实库存'}</span><button class="inventory-browse" data-provider="${esc(p.id)}">查看商品${icon('arrow')}</button></div>${p.credential_name?`<details class="credential-help"><summary>如何接入库存</summary><p>将 <code>${esc(p.credential_name)}</code> 配置为 Vercel Production Secret，重新部署后生效。不需要把密码或 Token 发到聊天或填在本站。</p><div><a href="${esc(p.setup_url || p.docs_url || p.url)}" target="_blank" rel="noopener noreferrer">官方 Token 说明${icon('arrow')}</a><a href="https://vercel.com/pand7706-6326/gpu-stock/settings/environment-variables" target="_blank" rel="noopener noreferrer">Vercel 环境变量${icon('arrow')}</a></div></details>`:''}</article>`;
   }).join('')}</div>`;
 }
 
@@ -214,7 +216,7 @@ function saveCache(){
 function restoreCache(){
   try{
     const data=JSON.parse(localStorage.getItem(cacheKey));
-    if(data?.version!==2||!Array.isArray(data.products)||!Array.isArray(data.providers)||Date.now()-data.savedAt>6*3600000||Date.now()<data.savedAt-60000)return;
+    if(data?.version!==2||!Array.isArray(data.products)||!Array.isArray(data.providers)||!Number.isFinite(data.savedAt)||Date.now()<data.savedAt-60000)return;
     const ids=new Set(seeds.map(p=>p.id));
     if(data.providers.some(p=>!ids.has(p.id))||data.products.some(p=>!ids.has(p.provider)))return;
     providers=data.providers;products=data.products;revisions=data.revisions||{};generatedAt=data.generatedAt;clockOffset=Number(data.clockOffset)||0;

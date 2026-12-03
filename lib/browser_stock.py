@@ -138,7 +138,10 @@ def browser_rows(provider, catalog, make_product):
     except Exception as error:
         print(json.dumps({'event': 'browser_stock_read_failed', 'provider': provider, 'error_type': type(error).__name__}), flush=True)
         return None
-    if not capture or not -30 <= age(capture.get('received_at')) <= FRESH_SECONDS:
+    capture_age = age(capture.get('received_at')) if capture else float('inf')
+    # Keep the last genuine record for display. It retains its original timestamp
+    # and the UI still distinguishes it from freshly verified inventory.
+    if not capture or not math.isfinite(capture_age) or capture_age < -30:
         return None
     _, validated = validate_capture({'provider': provider, 'rows': capture.get('rows')})
     quoted = {str(r.get('source_id')): r for r in catalog if r.get('source_id')}
