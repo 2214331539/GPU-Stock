@@ -1,7 +1,7 @@
 importScripts('platform.js');
 const ALARM='gpu-stock-capture';
 const locks=new Set();
-const {providerFor,safePath}=GpuStockPlatform;
+const {providerFor,platformFor,safePath}=GpuStockPlatform;
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function settings(){
   const response=await fetch(chrome.runtime.getURL('bridge-config.json'));
@@ -17,18 +17,45 @@ async function upload(value){
   return data;
 }
 async function report(tab,stage,message,extra={}){
-  const last={tabId:tab.id,path:safePath(tab.url),provider:providerFor(tab.url),stage,ok:stage==='synced',at:Date.now(),message,...extra};
+  const last={tabId:tab.id,path:safePath(tab.url),provider:providerFor(tab.url),stage,ok:['synced','queried'].includes(stage),at:Date.now(),message,...extra};
   await chrome.storage.local.set({last,['last:'+tab.id]:last});
-  await chrome.action.setBadgeText({text:stage==='synced'?'✓':stage==='error'?'!':'…'});
+  await chrome.action.setBadgeText({text:['synced','queried'].includes(stage)?'✓':stage==='error'?'!':'…'});
   await chrome.action.setBadgeBackgroundColor({color:'#555555'});
 }
+
+async function refreshServer(tab,platform){
+  await report(tab,'querying','已识别 '+platform.name+'，正在读取后台来源…',{provider:platform.id});
+  try{
+    const url='https://gpu-stock-ten.vercel.app/api/stock?provider='+encodeURIComponent(platform.id);
+    const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(25000)});
+    if(!response.ok)throw Error('query_failed');
+    const data=await response.json();
+    const source=data.providers?.find(p=>p.id===platform.id);
+    if(!source)throw Error('invalid_response');
+    if(source.ok===false||source.inventory_ok===false){
+      const message='已识别 '+platform.name+'；官方来源暂未返回有效库存，后台会继续重试。';
+      await report(tab,'error',message,{provider:platform.id});
+      return {ok:false,recognized:true,mode:'server',message};
+    }
+    const rows=data.products?.filter(row=>row.provider===platform.id)||[];
+    const count=rows.filter(row=>row.status==='available'&&row.source_ok!==false).length;
+    const message=source.inventory_mode==='live'?'已读取 '+platform.name+' 的后台记录，'+count+' 项有货规格。无需开启网页采集。':'已读取 '+platform.name+' 的公开信息；库存接入状态请在看板查看。无需开启网页采集。';
+    await report(tab,'queried',message,{provider:platform.id,count});
+    return {ok:true,recognized:true,mode:'server',message};
+  }catch{
+    const message='已识别 '+platform.name+'；本次后台查询未完成，常驻任务会继续刷新。';
+    await report(tab,'error',message,{provider:platform.id});
+    return {ok:false,recognized:true,mode:'server',message};
+  }
+}
+
 async function capture(tabId){
   if(locks.has(tabId))return {ok:true,message:'正在读取此页面，稍候查看同步结果。'};
   locks.add(tabId);
   let tab={id:tabId};
   try{
     tab=await chrome.tabs.get(tabId);
-    if(!providerFor(tab.url))throw Error('未识别为官方资源页：'+safePath(tab.url)+'。请回到 AutoDL 市场或 SCNet 资源列表后重试。');
+    if(!providerFor(tab.url))throw Error('此标签页不是已开启采集的资源列表：'+safePath(tab.url)+'。请回到该平台资源页重新开启。');
     await report(tab,'reading','已识别资源页，正在等待可见商品加载…');
     let value;
     for(let attempt=0;attempt<10;attempt++){
@@ -68,11 +95,15 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message.action==='probe')return upload({action:'probe'});
     if(message.action==='inspect'){
       const tab=await targetTab(message.tabId);
-      return {tabId:tab?.id,provider:providerFor(tab?.url),path:safePath(tab?.url)};
+      return {tabId:tab?.id,platform:platformFor(tab?.url),provider:platformFor(tab?.url)?.id||null,path:safePath(tab?.url)};
     }
     if(message.action==='start'){
       const tab=await targetTab(message.tabId);
-      if(!providerFor(tab?.url))throw Error('未识别为官方资源页：'+safePath(tab?.url)+'。请在资源列表所在标签页点击扩展。');
+      const platform=platformFor(tab?.url);
+      if(!platform)throw Error('当前网站尚未接入：'+safePath(tab?.url)+'。请打开看板中的厂商官网。');
+      if(platform.mode==='server')return refreshServer(tab,platform);
+      if(platform.mode==='service')return {ok:true,recognized:true,mode:'service',message:'已识别 '+platform.name+'。该产品未公开 GPU 直租库存，无需网页采集。'};
+      if(!platform.canCapture)throw Error('已识别 '+platform.name+'，请进入资源列表后开启同步：'+platform.resourceUrl);
       await chrome.tabs.update(tab.id,{autoDiscardable:false});
       const current=(await chrome.storage.local.get('targets')).targets||[];
       await chrome.storage.local.set({targets:[...new Set([...current,tab.id])]});
