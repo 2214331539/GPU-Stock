@@ -35,7 +35,7 @@
     <div class="side-divider"></div>
     <div class="side-group-label">按厂商浏览</div>
     <nav id="provider-nav" aria-label="厂商"></nav>
-    <p class="sidebar-note">价格与库存来自官方公开来源。<br>历史库存保留最近记录与采集时间。</p>
+
   </aside>
   <main id="main-content">
     <form class="search-box" id="search-form" role="search"><svg aria-hidden="true"><use href="#search-icon"/></svg><input type="search" id="search" aria-label="搜索 GPU 型号、厂商或配置" placeholder="搜索 GPU 型号、厂商或配置" autocomplete="off"><button type="submit">搜索</button></form>
@@ -50,13 +50,13 @@
     <p class="provider-notice" id="provider-notice" hidden></p>
     <div class="average-toolbar" id="average-toolbar" hidden><div class="scope-tabs" aria-label="均价样本范围"><button data-average-scope="public" class="selected" aria-pressed="true">公开报价均价</button><button data-average-scope="available" aria-pressed="false">有货报价均价</button></div><button class="export-button" id="export-averages"><svg aria-hidden="true"><use href="#download-icon"/></svg>导出 CSV</button></div>
     <p class="average-method" id="average-method" hidden>按型号与单卡显存分组，每厂商取最低公开按量价后等权平均；含起步价，不含会员、包月与竞价。</p>
-    <div class="update-row"><span id="update-status" role="status" aria-live="polite">正在查询官方库存…</span><button class="refresh-button" id="refresh-button"><svg aria-hidden="true"><use href="#refresh-icon"/></svg><span>刷新</span></button></div>
+    <div class="update-row" hidden><span id="update-status" role="status" aria-live="polite">正在查询官方库存…</span><button class="refresh-button" id="refresh-button"><svg aria-hidden="true"><use href="#refresh-icon"/></svg><span>刷新</span></button></div>
     <section id="results" aria-label="GPU 商品列表" aria-busy="true" tabindex="-1"><div class="loading"><span class="loading-dot"></span>正在查询可租 GPU，请稍候</div></section>
     <div class="pagination" id="pagination" hidden><button id="prev-page" aria-label="上一页">上一页</button><span id="page-label"></span><button id="next-page" aria-label="下一页">下一页</button></div>
-    <footer class="list-footer">保留最近库存记录；上次库存按标注时间展示，实际余量与费用以官网为准。</footer>
+    <footer class="list-footer" hidden>保留最近库存记录；上次库存按标注时间展示，实际余量与费用以官网为准。</footer>
   </main>
 </div>
-<dialog id="about-dialog" aria-labelledby="about-title"><div class="dialog-heading"><h2 id="about-title">数据说明</h2><button id="about-close" aria-label="关闭数据说明"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div><div class="dialog-body"><p>页面每 60 秒自动查询。服务器共用缓存最长约 60 秒，正常更新延迟通常为 1–2 分钟；厂商自身的数据延迟以其接口为准。</p><p>最近一次采集的库存会持续保留。超过 3 分钟或查询失败时，显示原有数量及“上次库存”和采集时间；新数据到达后局部替换。有货报价均价仍只采用近期已核实的库存。</p><p>型号均价按型号与单卡显存分组，取每家厂商最低公开按量报价后等权平均，包含明确标记的起步价。公开报价均价可包含库存待核实或售罄的报价；有货报价均价仅采用当前已核实可租的报价。样本数为厂商数，不是机器数，也不代表全市场。</p><div id="source-notes"></div><p>价格以人民币、每张 GPU 每小时呈现。会员价、包月、竞价和缺失价格不进入均价；不包含存储、流量等附加费用。需要鉴权时请使用 Vercel 服务端 Secret 配置 API Token，不需要将登录密码填到本站。</p></div><a class="dialog-repo" href="https://github.com/2214331539/GPU-Stock" target="_blank" rel="noopener noreferrer">查看项目与数据来源<svg aria-hidden="true"><use href="#arrow-icon"/></svg></a></dialog>
+<dialog id="about-dialog" aria-labelledby="about-title"><div class="dialog-heading"><h2 id="about-title">数据说明</h2><button id="about-close" aria-label="关闭数据说明"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div><div class="dialog-body"><p>页面每 60 秒自动查询。服务器共用缓存最长约 60 秒，正常更新延迟通常为 1–2 分钟；厂商自身的数据延迟以其接口为准。</p><p>页面展示最近一次采集的库存，数量和价格以厂商官网为准。采集时间可在商品说明中查看；新数据到达后自动替换。有货报价均价仍只采用近期已核实的库存。</p><p>型号均价按型号与单卡显存分组，取每家厂商最低公开按量报价后等权平均，包含明确标记的起步价。公开报价均价可包含库存待核实或售罄的报价；有货报价均价仅采用当前已核实可租的报价。样本数为厂商数，不是机器数，也不代表全市场。</p><div id="source-notes"></div><p>价格以人民币、每张 GPU 每小时呈现。会员价、包月、竞价和缺失价格不进入均价；不包含存储、流量等附加费用。需要鉴权时请使用 Vercel 服务端 Secret 配置 API Token，不需要将登录密码填到本站。</p></div><a class="dialog-repo" href="https://github.com/2214331539/GPU-Stock" target="_blank" rel="noopener noreferrer">查看项目与数据来源<svg aria-hidden="true"><use href="#arrow-icon"/></svg></a></dialog>
 <noscript><p class="noscript">请启用 JavaScript，以查询和更新 GPU 库存。</p></noscript>
 </body>
 </html>

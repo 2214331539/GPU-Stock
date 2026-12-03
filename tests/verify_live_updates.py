@@ -65,7 +65,7 @@ class LiveUpdates(unittest.TestCase):
         self.page.locator('.product').first.wait_for()
         self.assertGreater(len(self.held),0)
         self.assertIn('RTX 4090',self.page.locator('#results').inner_text())
-        self.assertIn('后台更新',self.page.locator('#update-status').inner_text())
+        self.assertFalse(self.page.locator('.update-row').is_visible())
 
     def test_delta_preserves_page_details_focus_dom_and_scroll(self):
         self.page.goto(self.origin+'/?provider=autodl')
@@ -96,9 +96,9 @@ class LiveUpdates(unittest.TestCase):
         self.page.locator('.product').first.wait_for()
         self.fail_next=True
         self.page.evaluate("document.getElementById('refresh-button').click()")
-        self.page.wait_for_function("document.querySelector('.stock.stale')!==null")
+        self.page.wait_for_function("document.querySelector('[data-record-state=stale]')!==null")
         self.page.evaluate("document.getElementById('refresh-button').click()")
-        self.page.wait_for_function("document.querySelector('.stock.available')!==null")
+        self.page.wait_for_function("document.querySelector('[data-record-state=available]')!==null")
 
     def test_expired_stock_keeps_quantity_in_available_list(self):
         self.rows=self.rows[:3]
@@ -108,9 +108,12 @@ class LiveUpdates(unittest.TestCase):
         self.page.goto(self.origin)
         self.page.locator('.product').first.wait_for()
         self.assertEqual(self.page.locator('.product').count(),1)
-        self.assertIn('上次库存',self.page.locator('#results').inner_text())
+        self.assertNotIn('上次库存',self.page.locator('#results').inner_text())
+        self.assertNotIn('采集时间',self.page.locator('#results').inner_text())
+        self.assertFalse(self.page.locator('.update-row').is_visible())
         self.assertIn('2 卡可租',self.page.locator('#results').inner_text())
         self.assertNotIn('更新延迟，待核实',self.page.locator('#results').inner_text())
+        self.assertEqual(self.page.locator('.rent-link').first.get_attribute('href'),'https://autodl.com/market/list')
 
 
 if __name__=='__main__':unittest.main()

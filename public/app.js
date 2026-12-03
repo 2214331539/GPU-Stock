@@ -34,7 +34,7 @@ function stateOf(row) {
 function stockText(row) {
   const status = row.status;
   if (row.stock_kind === 'level' && row.stock_label) return row.stock_label;
-  if (status === 'unknown') return '库存待核实';
+  if (status === 'unknown') return '查看官网';
   if (status === 'soldout') return '已售罄';
   if (row.stock_kind === 'boolean') return '有货 · 余量未公开';
   if (row.stock_kind === 'resource_units') return `${row.stock} 个资源单元`;
@@ -91,7 +91,9 @@ function renderNavigation() {
   let notice = '';
   if (p) notice = p.ok === false ? (p.error || '暂时无法连接官方来源，稍后自动重试。') : p.inventory_mode && p.inventory_mode !== 'live' ? p.inventory_note : '';
   $('provider-notice').textContent = notice;
-  $('provider-notice').hidden = !notice;
+  $('provider-notice').hidden = selectedProvider!=='inventory' || !notice;
+  document.querySelector('.update-row').hidden=selectedProvider!=='inventory';
+  document.querySelector('.list-footer').hidden=!['averages','inventory'].includes(selectedProvider);
 }
 function renderUpdates() {
   const failedProviders = providers.filter(p => p.ok === false || p.inventory_ok === false);
@@ -133,17 +135,14 @@ function renderRows() {
     resultMarkup.value = `<article class="service-entry"><div><h2>预留推理实例</h2><p>面向模型推理的专属算力服务。<br>具体 GPU 配置与交付时间需向厂商确认。</p></div><a class="rent-link" href="https://siliconflow.cn/reserved" target="_blank" rel="noopener noreferrer">查看服务${icon('arrow')}</a></article>`;
   } else if (!slice.length) {
     const p = provider(selectedProvider);
-    let title = hasFilters ? '暂无符合条件的商品' : selectedProvider === 'available' ? '暂未查到可核实的空余 GPU' : '暂时无法获取商品信息';
-    let text = hasFilters ? '可尝试调整 GPU 型号、显存或地区。' : failedRequest ? '连接恢复后将自动更新，也可以点击刷新重试。' : selectedProvider==='available' ? '可切换左侧厂商查看商品与官方入口。库存未公开或更新失败的资源不会列入这里。' : '请通过官方入口查看实时配置和库存，页面稍后会自动重试。';
-    const inventorySources=providers.filter(p=>p.inventory_mode==='live');
-    const noInventoryConnection=selectedProvider==='available'&&!hasFilters&&(failedRequest||inventorySources.length>0&&inventorySources.every(p=>!p.ok));
-    if(noInventoryConnection){title='库存来源暂时连接失败';text='当前未能取得有效库存，不代表平台已售罄。稍后会自动重试，也可以查看各厂商接入状态。';}
-    resultMarkup.value = `<div class="empty"><h2>${title}</h2><p>${text}</p>${hasFilters?'<button data-reset>清除筛选</button>':noInventoryConnection?'<button data-provider="inventory">查看库存接入状态</button>':p?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">进入厂商官网${icon('arrow')}</a>`:''}</div>`;
+    const title=hasFilters?'暂无符合条件的商品':'暂无空余资源';
+    const text=hasFilters?'可调整型号、显存或地区。':'可从左侧选择厂商，前往官网查看资源。';
+    resultMarkup.value=`<div class="empty"><h2>${title}</h2><p>${text}</p>${hasFilters?'<button data-reset>清除筛选</button>':p?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">进入厂商官网${icon('arrow')}</a>`:''}</div>`;
   } else {
     resultMarkup.value = slice.map(row => {
       const s = stateOf(row), detailsOpen = expanded.has(row.id);
       const kind = row.price_label === '按量' ? '按量计费' : row.price_label === '起' ? '起步价' : row.price_label;
-      return `<article class="product" data-id="${esc(row.id)}"><div class="product-main"><h2 class="product-title"><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.gpu)} · ${row.vram>0?row.vram+' GB':'显存待核实'}</a></h2><div class="product-meta"><span class="provider-name">${esc(provider(row.provider).name)}</span><span>${esc(row.region)}</span><span>${esc(row.service_label || kind)}</span></div></div><div class="product-aside"><div class="product-price">${row.price==null?'<span class="price-pending">价格待核实</span>':`<span class="currency">¥</span>${price(row.price)}<span class="unit">/ 卡时${row.price_label==='起'?' 起':''}</span>`}</div><div class="stock ${s}"><span class="stock-label">${s==='stale'?'上次库存':'库存'}</span><strong>${esc(stockText(row))}</strong></div></div><div class="product-actions"><div class="product-update"><span class="${s==='stale'?'product-expired':''}">${s==='stale'?'采集于':'查询于'} ${fullTime(row.inventory_checked_at || row.checked_at)}</span><button class="details-toggle" data-detail="${esc(row.id)}" aria-expanded="${detailsOpen}" aria-controls="detail-${esc(row.id)}">说明${icon('chevron')}</button></div><a class="rent-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${s==='available'?'前往租用':'查看商品'}${icon('arrow')}</a></div><div class="product-details" id="detail-${esc(row.id)}"${detailsOpen?'':' hidden'}>${row.configuration?`配置：${esc(row.configuration)}<br>`:''}${esc(row.note)}${row.member_price!=null?`<br>会员参考价：¥${price(row.member_price)}/卡时，需具备相应资格。`:''}<br><a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">查看官方来源${icon('arrow')}</a></div></article>`;
+      return `<article class="product" data-id="${esc(row.id)}"><div class="product-main"><h2 class="product-title"><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.gpu)} · ${row.vram>0?row.vram+' GB':'详见官网'}</a></h2><div class="product-meta"><span class="provider-name">${esc(provider(row.provider).name)}</span><span>${esc(row.region)}</span><span>${esc(row.service_label || kind)}</span></div></div><div class="product-aside"><div class="product-price">${row.price==null?`<a class="price-pending" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">官网报价</a>`:`<span class="currency">¥</span>${price(row.price)}<span class="unit">/ 卡时${row.price_label==='起'?' 起':''}</span>`}</div><div class="stock ${esc(row.status)}" data-record-state="${s}"><span class="stock-label">库存</span><strong>${esc(stockText(row))}</strong></div></div><div class="product-actions"><div class="product-update"><button class="details-toggle" data-detail="${esc(row.id)}" aria-expanded="${detailsOpen}" aria-controls="detail-${esc(row.id)}">说明${icon('chevron')}</button></div><a class="rent-link" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${row.status==='available'?'前往租用':'查看商品'}${icon('arrow')}</a></div><div class="product-details" id="detail-${esc(row.id)}"${detailsOpen?'':' hidden'}>${row.configuration?`配置：${esc(row.configuration)}<br>`:''}采集时间：${fullTime(row.inventory_checked_at || row.checked_at)}<br>${esc(row.note)}${row.member_price!=null?`<br>会员参考价：¥${price(row.member_price)}/卡时，需具备相应资格。`:''}<br><a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">查看官方来源${icon('arrow')}</a></div></article>`;
     }).join('');
   }
   $('pagination').hidden = pages<=1 || firstLoad;
@@ -167,7 +166,7 @@ function renderAverages() {
   $('export-averages').disabled=!currentAverages.length;
   $('results').setAttribute('aria-busy',String(firstLoad));
   if(!slice.length){resultMarkup.value=`<div class="empty"><h2>${firstLoad?'正在查询报价':averageScope==='available'?'暂无已核实有货的有效价格样本':'暂无有效报价样本'}</h2><p>可调整筛选条件或切换统计口径。没有价格或尚未核实的价格不会被记为零。</p></div>`;}
-  else resultMarkup.value=`<div class="summary-table-wrap"><table class="summary-table"><thead><tr><th>型号 / 单卡显存</th><th>均价 · 元/卡时</th><th>最低–最高</th><th>样本厂商</th><th>报价明细</th></tr></thead><tbody>${slice.map(group=>`<tr class="summary-row" data-group="${esc(group.key)}"><td><strong>${esc(group.gpu)}</strong><span class="summary-memory">${group.vram} GB</span></td><td class="mean-price">¥${price(group.mean)}</td><td class="summary-range">¥${price(group.min)}–${price(group.max)}</td><td>${group.providerCount} 家</td><td><button class="details-toggle" data-summary="${esc(group.key)}" aria-expanded="${expandedSummaries.has(group.key)}">查看${icon('chevron')}</button></td></tr>${expandedSummaries.has(group.key)?`<tr class="summary-expanded"><td colspan="5"><div class="summary-samples">${group.samples.map(sample=>`<a href="${esc(sample.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(provider(sample.provider).name)}</span><span>¥${price(sample.price)}/卡时${sample.price_label==='起'?' 起':''}</span><span class="sample-stock ${stateOf(sample)}">${stateOf(sample)==='stale'?'上次：':''}${esc(stockText(sample))}</span>${icon('arrow')}</a>`).join('')}</div><p class="sample-method">每家厂商仅取当前范围内最低公开报价，${group.quoteCount} 条原始报价归并为 ${group.providerCount} 家厂商样本。${group.hasStartingPrice?'本组含起步价。':''}</p></td></tr>`:''}`).join('')}</tbody></table></div>`;
+  else resultMarkup.value=`<div class="summary-table-wrap"><table class="summary-table"><thead><tr><th>型号 / 单卡显存</th><th>均价 · 元/卡时</th><th>最低–最高</th><th>样本厂商</th><th>报价明细</th></tr></thead><tbody>${slice.map(group=>`<tr class="summary-row" data-group="${esc(group.key)}"><td><strong>${esc(group.gpu)}</strong><span class="summary-memory">${group.vram} GB</span></td><td class="mean-price">¥${price(group.mean)}</td><td class="summary-range">¥${price(group.min)}–${price(group.max)}</td><td>${group.providerCount} 家</td><td><button class="details-toggle" data-summary="${esc(group.key)}" aria-expanded="${expandedSummaries.has(group.key)}">查看${icon('chevron')}</button></td></tr>${expandedSummaries.has(group.key)?`<tr class="summary-expanded"><td colspan="5"><div class="summary-samples">${group.samples.map(sample=>`<a href="${esc(sample.url)}" target="_blank" rel="noopener noreferrer"><span>${esc(provider(sample.provider).name)}</span><span>¥${price(sample.price)}/卡时${sample.price_label==='起'?' 起':''}</span><span class="sample-stock ${esc(sample.status)}">${esc(stockText(sample))}</span>${icon('arrow')}</a>`).join('')}</div><p class="sample-method">每家厂商仅取当前范围内最低公开报价，${group.quoteCount} 条原始报价归并为 ${group.providerCount} 家厂商样本。${group.hasStartingPrice?'本组含起步价。':''}</p></td></tr>`:''}`).join('')}</tbody></table></div>`;
   $('pagination').hidden=pages<=1||firstLoad;$('page-label').textContent=`${page} / ${pages}`;$('prev-page').disabled=page<=1;$('next-page').disabled=page>=pages;
 }
 
