@@ -19,3 +19,6 @@ class CachePolicy(unittest.TestCase):
         healthy={'inventory_mode':'live','ok':True}
         self.assertEqual(cache_policy({'providers':[failure]}),'no-store')
         self.assertIn('s-maxage=10',cache_policy({'providers':[failure,healthy]}))
+
+    def test_browser_capture_has_a_short_shared_cache(self):
+        self.assertIn('s-maxage=10',cache_policy({'providers':[{'inventory_mode':'live','ok':True,'browser_capture':True}]}))

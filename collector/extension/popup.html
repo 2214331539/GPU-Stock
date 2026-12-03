@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GPU Stock 页面采集</title><link rel="stylesheet" href="popup.css"></head>
+<body><header><span class="mark">G</span><strong>GPU Stock</strong><span class="type">页面采集</span></header>
+<main><p class="lead">使用已登录的资源页</p><p>打开 AutoDL 或 SCNet 的资源列表，然后在此开启同步。</p>
+<div class="actions"><button id="start">开始同步当前标签页</button><button id="stop" class="secondary">停止全部同步</button></div>
+<p class="note">同步时，该资源页每分钟自动刷新。只采集已显示的资源；登录凭据保留在浏览器内。</p>
+<div id="status" role="status">正在读取状态…</div><button id="probe" class="text-button">测试服务端连接</button>
+<a href="https://gpu-stock-ten.vercel.app/" target="_blank" rel="noreferrer">打开库存看板 ↗</a></main><script src="popup.js"></script></body></html>

@@ -21,13 +21,21 @@
 
 | 配置 | 作用 | 边界 |
 |---|---|---|
-| `GONGJI_API_TOKEN` | 共绩 Token 模式 API 密钥 | 只调用官方设备资源查询，库存按资源单元及每单元 GPU 数展示；API 价格单位未核实，不猜测换算，也不混入公开价均价 |
+| `GONGJI_API_TOKEN` | 共绩 Token 模式 API 密钥 | 查询官方资源库存及原价；每秒积分按官网换算为单卡小时价，库存保留资源单元口径，详见 [价格核对记录](docs/gongji-price-units.md) |
 | `AUTODL_API_TOKEN` | AutoDL 开发者 Token | 仅查询官方弹性部署库存，通常需企业认证；不能代表普通云服务器库存 |
 | `AUTODL_STOCK_REGIONS` | AutoDL 地区标识，普通 Config 即可 | 默认 `westDC2`；多个地区用逗号分隔，例如 `westDC2,beijingDC1`，以官方文档地区为准 |
 
 共绩 Token 获取说明：[官方文档](https://docs.suanli.cn/api-key/overview)。AutoDL Token 与地区说明：[官方弹性部署 API](https://www.autodl.com/docs/esd_api_doc/)。接口接入代码已按文档和模拟响应测试，真实授权结果仍需配置 Token 后验证。Token 无效或接口查询失败时，会明确显示状态，不会将未知库存记成零，也不会暴露 Token。凭据只在服务端读取，不写入浏览器、导出文件或 Git。
 
-鉴权接口没有确认同规格成交价时，只展示库存与「价格待核实」，不会套用另一产品类型的官网价格。它们可进入空余资源列表，但不会进入均价统计。
+共绩资源价格已核实：`price × 3600 ÷ 1000000 ÷ gpu_count`，使用原价，不将账号专属折扣当作公共报价。其他鉴权接口未确认同规格价格时，仍显示「价格待核实」，不进入均价统计。
+
+## 本地登录采集准备
+
+普通浏览器采集见 [collector/extension/README.md](collector/extension/README.md)。扩展只读取用户开启同步的当前标签页中的商品字段，不读取 Cookie、登录 Token 或浏览器 profile；`activeTab` 权限由用户点击授予。结果经受写入密钥保护的 `/api/browser-stock` 保存到私有 Vercel Blob，再由 `/api/stock` 合并。尚未加载扩展或实际采集未验证时，不能宣称平台库存已接通。
+
+AutoDL 原有 `collector/login.py` 独立自动化浏览器遇到安全验证失败，当前推荐普通浏览器扩展路径。状态文件不得提交源码或放入网页目录。
+
+扩展每分钟刷新已开启同步的标签页，只覆盖该页面和当前筛选范围。SCNet 的「资源充足」「资源紧张」「即将售罄」「已售罄」保留原意；紧张不当成售罄，也不推断卡数。仅资源充足或明确空闲数量的商品进入空余列表。浏览器页面超过 3 分钟未刷新时拒绝更新；服务端不会因看板刷新而重置旧库存时间。
 
 ## 实时性
 
@@ -68,7 +76,7 @@ python dev.py --port 8770
 
 ## 部署 Vercel
 
-导入本仓库，Framework Preset 选择 Other，输出目录 `public`，无需前端构建。`api/stock.py` 是 Vercel Python Function，自动安装根目录的 `requirements.txt`；区域为新加坡 `sin1`，最长执行 60 秒。
+导入本仓库，Framework Preset 选择 Other，输出目录 `public`，无需前端构建。`api/stock.py` 是 Vercel Python Function，自动安装根目录的 `requirements.txt`；区域为香港 `hkg1`，最长执行 60 秒。节点调整用于排查此前新加坡节点到国内官方来源的连接超时，不保证厂商网络永久可达。
 
 也可用 Vercel CLI 在项目根目录执行：
 

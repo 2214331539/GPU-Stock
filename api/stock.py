@@ -12,6 +12,7 @@ def cache_policy(data):
     successful=sum(bool(p['ok']) and p.get('inventory_ok') is not False and p['inventory_mode']=='live' for p in live)
     if not live or not successful:return 'no-store'
     if successful<len(live):return 'public, max-age=0, s-maxage=10, stale-while-revalidate=5'
+    if any(p.get('browser_capture') for p in live):return 'public, max-age=0, s-maxage=10, stale-while-revalidate=5'
     return 'public, max-age=0, s-maxage=45, stale-while-revalidate=15'
 
 

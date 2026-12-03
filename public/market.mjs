@@ -45,5 +45,6 @@ export function refreshDelay(providers, requestFailed=false) {
   const failed=p=>!p.ok||p.inventory_ok===false||['auth_error','inventory_error'].includes(p.inventory_mode);
   if(live.length&&live.every(failed))return 10000;
   if(live.some(failed))return 20000;
+  if(live.some(p=>p.browser_capture))return 30000;
   return 60000;
 }

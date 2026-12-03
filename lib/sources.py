@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlencode
 import requests
 from bs4 import BeautifulSoup
+from lib.browser_stock import browser_rows, configured as browser_configured
 
 TIMEOUT = (4, 10)
 PROVIDERS = [
@@ -314,10 +315,14 @@ def autodl():
     metadata=dict(auth_configured=bool(token),credential_name='AUTODL_API_TOKEN',docs_url='https://www.autodl.com/docs/esd_api_doc/')
     try:catalog=autodl_catalog()
     except Exception:
-        if not token:raise
+        if not token and not browser_configured():raise
         catalog=[]
+    captured=browser_rows('autodl',catalog,product)
+    if captured:
+        rows,checked=captured
+        return SourceResult(catalog+rows,**metadata,inventory_ok=True,inventory_mode='live',inventory_checked_at=checked,browser_capture=True,inventory_note='已接入普通浏览器内的租机库存及公开原价；仅覆盖最近同步的筛选结果，关闭浏览器后库存会过期。')
     if not token:
-        return SourceResult(catalog,**metadata,inventory_note='普通云服务器库存需登录核实。官方弹性部署库存可配置开发者 Token，通常需企业认证，且与普通租机库存不同。')
+        return SourceResult(catalog,**metadata,browser_capture_configured=browser_configured(),inventory_note='普通云服务器库存等待普通浏览器同步；登录后在采集扩展中开启同步。关闭浏览器或超过 3 分钟未同步时，库存恢复为待核实。')
     regions=[v.strip() for v in os.environ.get('AUTODL_STOCK_REGIONS','westDC2').split(',') if v.strip()]
     if not regions or any(r not in AUTODL_REGIONS for r in regions):
         return SourceResult(catalog,**metadata,inventory_mode='auth_error',inventory_note='AUTODL_STOCK_REGIONS 地区配置无效，请使用官方地区标识。')
@@ -349,8 +354,13 @@ def scnet():
         gpu = re.sub(r'RTX\s*(\d+)', r'RTX \1', gpu)
         spec = r.get('specifications') or {}
         query = urlencode(dict(type='base', id=r.get('goodsDisplayId') or r['goodsId'], goodsId=r['goodsId'], goodsName=r['goodsName'], goodsResourceId=r.get('goodsResourceId') or '', resourceType='AI', goodsType='SHARE', goodsResourceType='GPU', purchasingOption=str(r.get('purchasingOption') or 'formal').upper(), clusterId=r.get('clusterId') or '', shopId=r.get('shopId') or '10001'))
-        rows.append(product('scnet', gpu, mem[1], r['price'], region=r.get('centerName') or '以平台为准', price_label='平台当前价', configuration=' · '.join(str(spec[k]) for k in ['processor', 'memory', 'network'] if spec.get(k)), url='https://www.scnet.cn/ui/mall/detail/goods?'+query, note='官方公开商品接口当前价格；可选机房或已上架不代表库存。部分资源需要申请，价格适用条件以官方详情为准。'))
-    return rows
+        rows.append(product('scnet', gpu, mem[1], r['price'],source_id=str(r['goodsId']), region=r.get('centerName') or '以平台为准', price_label='平台当前价', configuration=' · '.join(str(spec[k]) for k in ['processor', 'memory', 'network'] if spec.get(k)), url='https://www.scnet.cn/ui/mall/detail/goods?'+query, note='官方公开商品接口当前价格；可选机房或已上架不代表库存。部分资源需要申请，价格适用条件以官方详情为准。'))
+    captured=browser_rows('scnet',rows,product)
+    if captured:
+        inventory,checked=captured
+        captured_ids={r['source_id'] for r in inventory}
+        return SourceResult([r for r in rows if r.get('source_id') not in captured_ids]+inventory,inventory_ok=True,inventory_mode='live',inventory_checked_at=checked,browser_capture=True,inventory_note='已同步普通浏览器中的官方资源状态；资源充足、紧张及售罄分别展示，不推断未公开卡数。')
+    return SourceResult(rows,browser_capture_configured=browser_configured(),inventory_note='登录后的官方页面可显示资源充足或紧张，等待普通浏览器采集扩展同步；未公开具体卡数。')
 
 
 def siliconflow():
@@ -375,8 +385,10 @@ def collect():
             checked = utc_now()
             live = p['inventory_mode'] == 'live'
             for row in rows:
-                row.update(checked_at=checked, inventory_checked_at=checked if live and row['status']!='unknown' else None)
-            p.update(ok=True, checked_at=checked, attempted_at=attempted, inventory_checked_at=checked if live else None,query_ms=round((time.monotonic()-started)*1000))
+                if row.get('inventory_origin')!='browser':
+                    row.update(checked_at=checked, inventory_checked_at=checked if live and row['status']!='unknown' else None)
+            inventory_checked=p.get('inventory_checked_at') or (checked if live else None)
+            p.update(ok=True, checked_at=checked, attempted_at=attempted, inventory_checked_at=inventory_checked,query_ms=round((time.monotonic()-started)*1000))
             return p, rows
         except Exception as exc:
             # No previous snapshot is promoted to a new successful inventory check.

@@ -30,6 +30,7 @@ function stateOf(row) {
 function stockText(row) {
   const status = stateOf(row);
   if (status === 'stale') return '更新延迟，待核实';
+  if (row.stock_kind === 'level' && row.stock_label) return row.stock_label;
   if (status === 'unknown') return '库存待核实';
   if (status === 'soldout') return '已售罄';
   if (row.stock_kind === 'boolean') return '有货 · 余量未公开';
@@ -168,7 +169,7 @@ function renderInventory() {
   $('results').setAttribute('aria-busy',String(firstLoad));
   $('results').innerHTML=`<div class="inventory-intro">可租数量与有货状态已接入的厂商会列在空余列表。需要授权或未开放余量的厂商，仅展示公开报价。</div><div class="inventory-table">${providers.map(p=>{
     const live=p.ok&&p.inventory_mode==='live'&&!failedRequest&&p.inventory_checked_at&&serverNow()-Date.parse(p.inventory_checked_at)<=freshness*1000;
-    const label=p.ok===false?'来源连接失败':firstLoad?'正在查询':p.inventory_mode==='live'?live?(p.id==='gpufree'?'已接入有货状态':p.id==='gongji'?'已接入资源单元库存':p.id==='autodl'?'已接入弹性 GPU 库存':'已接入可租数量'):'库存待更新':p.inventory_mode==='auth_error'?'官方接口拒绝授权':p.inventory_mode==='inventory_error'?'库存查询暂不可用':p.id==='siliconflow'?'未公开 GPU 直租库存':p.id==='scnet'?'未公开可核实余量':'待配置库存授权';
+    const label=p.ok===false?'来源连接失败':firstLoad?'正在查询':p.inventory_mode==='live'?live?(p.browser_capture?'已同步浏览器资源状态':p.id==='gpufree'?'已接入有货状态':p.id==='gongji'?'已接入资源单元库存':p.id==='autodl'?'已接入弹性 GPU 库存':'已接入可租数量'):'库存待更新':p.inventory_mode==='auth_error'?'官方接口拒绝授权':p.inventory_mode==='inventory_error'?'库存查询暂不可用':p.browser_capture_configured?'等待浏览器同步':p.id==='siliconflow'?'未公开 GPU 直租库存':p.id==='scnet'?'未公开可核实余量':'待配置库存授权';
     const available=products.filter(row=>row.provider===p.id&&stateOf(row)==='available').length;
     return `<article class="inventory-provider"><div class="inventory-provider-heading"><strong>${esc(p.name)}</strong><span class="inventory-connection ${live?'connected':''}">${label}</span></div><p>${esc(p.inventory_note || '正在查询官方来源。')}</p><div class="inventory-provider-footer"><span>${live?`最近核实 ${fullTime(p.inventory_checked_at)} · ${available} 项可租规格`:p.catalog_ok===false?'公开报价暂不可用；库存待核实':p.ok?`公开报价查询于 ${fullTime(p.checked_at)}`:'未核实库存'}</span><button class="inventory-browse" data-provider="${esc(p.id)}">查看商品${icon('arrow')}</button></div>${p.credential_name?`<details class="credential-help"><summary>如何接入库存</summary><p>将 <code>${esc(p.credential_name)}</code> 配置为 Vercel Production Secret，重新部署后生效。不需要把密码或 Token 发到聊天或填在本站。</p><div><a href="${esc(p.setup_url || p.docs_url || p.url)}" target="_blank" rel="noopener noreferrer">官方 Token 说明${icon('arrow')}</a><a href="https://vercel.com/pand7706-6326/gpu-stock/settings/environment-variables" target="_blank" rel="noopener noreferrer">Vercel 环境变量${icon('arrow')}</a></div></details>`:''}</article>`;
   }).join('')}</div>`;

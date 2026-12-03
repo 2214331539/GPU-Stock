@@ -48,3 +48,7 @@ test('a successful catalog cannot hide an authenticated inventory outage',()=>{
   assert.equal(refreshDelay([failed]),10000);
   assert.equal(refreshDelay([failed,{inventory_mode:'live',ok:true}]),20000);
 });
+
+test('browser snapshots are polled before the source snapshot can age out',()=>{
+  assert.equal(refreshDelay([{inventory_mode:'live',ok:true,browser_capture:true}]),30000);
+});
