@@ -37,7 +37,7 @@ python collector/refresh-market.py
 & "$env:LOCALAPPDATA\GPU-Stock-Collector\.venv\Scripts\python.exe" "C:\Users\22143\.codex\visualizations\2026\12\02\01a23646-5229-7ac3-a1cf-e9b99d3e61b3\GPU-Stock\collector\refresh-market.py"
 ```
 
-关闭终端或按 Ctrl+C 停止。`--once` 只执行一轮，`--interval 120` 改为每两分钟一次，最小周期 60 秒。日志中的 `ok` 表示此次来源查询是否成功，`checked_at` 是库存实际采集时间；查询成功不代表浏览器库存一定刚刚更新。
+关闭终端或按 Ctrl+C 停止。`--once` 只执行一轮，`--interval 120` 改为每两分钟一次，最小周期 60 秒。日志中的 `ok` 表示此次来源查询是否成功，`inventory_fresh` 表示库存是否在有效采集时效内，`checked_at` 是库存实际采集时间；查询成功不代表浏览器库存一定刚刚更新。
 
 脚本**不会刷新或登录 AutoDL / SCNet 网页**，它只能读取最近上传的浏览器记录。因此需要同时维持上一节的浏览器采集。此脚本已提供，默认不会偷偷启动或创建开机任务。
 

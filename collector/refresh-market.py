@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import threading
 import time
@@ -17,8 +18,13 @@ def refresh(provider):
         response.raise_for_status()
         data=response.json()
         source=next(p for p in data['providers'] if p['id']==provider)
+        fresh=None
+        if source.get('inventory_checked_at'):
+            now=parsedate_to_datetime(response.headers['Date']).timestamp()+float(response.headers.get('Age',0))
+            checked=datetime.fromisoformat(source['inventory_checked_at']).timestamp()
+            fresh=-30 <= now-checked <= data.get('fresh_for_seconds',180) and bool(source.get('ok')) and source.get('inventory_ok') is not False
         return dict(provider=provider,ok=bool(source.get('ok')) and source.get('inventory_ok') is not False,
-                    mode=source.get('inventory_mode'),checked_at=source.get('inventory_checked_at'))
+                    mode=source.get('inventory_mode'),inventory_fresh=fresh,checked_at=source.get('inventory_checked_at'))
     except Exception as error:
         return dict(provider=provider,ok=False,error_type=type(error).__name__)
 
