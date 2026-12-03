@@ -4,7 +4,7 @@ globalThis.GpuStockPlatform={
     try{
       const u=new URL(value);
       if(u.protocol!=='https:')return null;
-      if(['autodl.com','www.autodl.com'].includes(u.hostname)&&/^\/market(?:\/|$)/.test(u.pathname))return 'autodl';
+      if(['autodl.com','www.autodl.com','api.autodl.com'].includes(u.hostname)&&/^\/market(?:\/|$)/.test(u.pathname))return 'autodl';
       if(['scnet.cn','www.scnet.cn'].includes(u.hostname)&&/^\/ui\/(?!login(?:\/|$)|auth(?:\/|$))/i.test(u.pathname))return 'scnet';
     }catch{}
     return null;

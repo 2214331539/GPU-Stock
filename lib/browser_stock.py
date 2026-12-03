@@ -159,7 +159,8 @@ def browser_rows(provider, catalog, make_product):
                            source_url='https://www.autodl.com/market/list' if provider == 'autodl' else 'https://www.scnet.cn/ui/mall/search/resource',
                            note='来自已登录普通浏览器的当前筛选结果，覆盖范围不代表全平台。' +
                            ('资源紧张或即将售罄不等于已售罄，具体余量以平台为准。' if provider == 'scnet' else '空闲 GPU 数已经计入页面的机器状态及实例数量限制；价格为普通公开原价。'))
-        row['id'] += '-' + hashlib.sha256(raw['source_id'].encode()).hexdigest()[:8]
+        # Machine/goods identity survives price and stock changes.
+        row['id'] = provider + '-browser-' + hashlib.sha256(raw['source_id'].encode()).hexdigest()[:16]
         if provider=='scnet' and match:
             row['url']=match['url']
         rows.append(row)

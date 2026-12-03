@@ -18,9 +18,9 @@ function harness(){
 }
 test('official aliases and root market route are accepted; other routes rejected',()=>{
   const h=harness();const detect=url=>vm.runInContext(`GpuStockPlatform.providerFor(${JSON.stringify(url)})`,h.context);
-  for(const url of ['https://autodl.com/market','https://www.autodl.com/market/list'])assert.equal(detect(url),'autodl');
+  for(const url of ['https://autodl.com/market','https://www.autodl.com/market/list','https://api.autodl.com/market/list'])assert.equal(detect(url),'autodl');
   assert.equal(detect('https://scnet.cn/ui/mall/search/resource'),'scnet');
-  for(const url of ['https://autodl.com/console/instance','https://autodl.com.evil.test/market/list','http://autodl.com/market'])assert.equal(detect(url),null);
+  for(const url of ['https://autodl.com/console/instance','https://autodl.com.evil.test/market/list','https://api.autodl.com.evil.test/market/list','http://autodl.com/market'])assert.equal(detect(url),null);
 });
 test('start uses popup-selected tab instead of unrelated active worker window',async()=>{
   const h=harness();const result=await h.message({action:'start',tabId:4});

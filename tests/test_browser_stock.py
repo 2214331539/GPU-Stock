@@ -54,5 +54,14 @@ class BrowserStockTests(unittest.TestCase):
         self.assertEqual(rows[0]['price'],6.9)
         self.assertIn('goodsId=goods-1',rows[0]['url'])
 
+    def test_browser_commodity_identity_survives_price_changes(self):
+        value={'provider':'autodl','received_at':datetime.now(timezone.utc).isoformat(),'rows':[{'source_id':'same-machine','gpu':'RTX 4090','vram':24,'stock':2,'price':1.98}]}
+        with patch.object(browser_stock,'configured',return_value=True),patch.object(browser_stock,'read_snapshot',return_value=value):
+            original,_=browser_stock.browser_rows('autodl',[],sources.product)
+            value['rows'][0].update(price=2.12,stock=1)
+            updated,_=browser_stock.browser_rows('autodl',[],sources.product)
+        self.assertEqual(original[0]['id'],updated[0]['id'])
+        self.assertNotEqual(original[0]['price'],updated[0]['price'])
+
 
 if __name__=='__main__':unittest.main()

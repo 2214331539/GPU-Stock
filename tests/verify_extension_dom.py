@@ -45,9 +45,10 @@ class ExtensionDOM(unittest.TestCase):
 
     def test_bare_domain_and_screenshot_models(self):
         html=''.join(f'<div class="list-item"><h2 class="gpu-name">{gpu} / {vram} GB</h2><div>空闲/总量 1 / 8</div><div class="price"><span class="money"><span class="num">3.03</span></span><span class="unit">/时</span></div></div>' for gpu,vram in [('PRO 6000 Max-Q',96),('vGPU-48GB',48)])
-        value=self.capture('https://autodl.com/market',html)
-        self.assertEqual([r['gpu'] for r in value['rows']],['PRO 6000 Max-Q','vGPU-48GB'])
-        self.assertEqual([r['stock'] for r in value['rows']],[1,1])
+        for url in ['https://autodl.com/market','https://api.autodl.com/market/list']:
+            value=self.capture(url,html)
+            self.assertEqual([r['gpu'] for r in value['rows']],['PRO 6000 Max-Q','vGPU-48GB'])
+            self.assertEqual([r['stock'] for r in value['rows']],[1,1])
 
     def test_unrelated_and_spoofed_hosts_are_rejected(self):
         for url in ['https://www.autodl.com.evil.test/market/list','https://autodl.com/console/instance','https://scnet.cn/login']:
