@@ -8,6 +8,8 @@ import logging
 from logging.handlers import TimedRotatingFileHandler
 import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 import time
 import requests
@@ -16,7 +18,7 @@ ENDPOINT='https://gpu-stock-ten.vercel.app/api/stock'
 PROVIDERS=['gongji','scnet','siliconflow','autodl','gpufree','featurize','matpool']
 
 
-def refresh(provider):
+def query_provider(provider):
     try:
         response=requests.get(ENDPOINT,params={'provider':provider},timeout=(8,50))
         response.raise_for_status()
@@ -29,6 +31,29 @@ def refresh(provider):
             fresh=-30 <= now-checked <= data.get('fresh_for_seconds',180) and bool(source.get('ok')) and source.get('inventory_ok') is not False
         return dict(provider=provider,ok=bool(source.get('ok')) and source.get('inventory_ok') is not False,
                     mode=source.get('inventory_mode'),inventory_fresh=fresh,checked_at=source.get('inventory_checked_at'))
+    except Exception as error:
+        return dict(provider=provider,ok=False,error_type=type(error).__name__)
+
+
+def refresh(provider):
+    # DNS/proxy handshakes can outlive requests' socket timeout. Isolate each
+    # request so one stalled connection cannot stop minute-based updates.
+    executable=Path(sys.executable)
+    if executable.name.lower()=='pythonw.exe':executable=executable.with_name('python.exe')
+    flags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
+    child=subprocess.Popen([str(executable),'-X','utf8',str(Path(__file__).resolve()),'--provider',provider],
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',creationflags=flags)
+    try:
+        output,_=child.communicate(timeout=55)
+        if child.returncode:raise ValueError('worker exited')
+        return json.loads(output)
+    except subprocess.TimeoutExpired:
+        if os.name=='nt':
+            # Only this runner's child and its venv-launcher descendants.
+            subprocess.run(['taskkill','/PID',str(child.pid),'/T','/F'],capture_output=True,creationflags=flags,timeout=5)
+        else:child.kill()
+        child.communicate(timeout=5)
+        return dict(provider=provider,ok=False,error_type='RequestTimeout')
     except Exception as error:
         return dict(provider=provider,ok=False,error_type=type(error).__name__)
 
@@ -46,7 +71,10 @@ def main():
     parser.add_argument('--once',action='store_true',help='只执行一轮并退出')
     parser.add_argument('--log-file',type=Path,help='写入按天轮换的运行日志')
     parser.add_argument('--state-file',type=Path,help='写入运行状态，且防止重复启动')
+    parser.add_argument('--provider',choices=PROVIDERS,help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.provider:
+        print(json.dumps(query_provider(args.provider),ensure_ascii=False),flush=True);return
     if args.interval<60:parser.error('更新周期不能小于 60 秒')
     logger=logging.getLogger('gpu-stock-refresh');logger.setLevel(logging.INFO)
     if args.log_file:
@@ -87,7 +115,8 @@ def main():
             state['providers'][result['provider']]=result
             state['last_activity_at']=result['at']
             state['cycles']=min((row['checks'] for row in state['providers'].values()),default=0) if len(state['providers'])==len(PROVIDERS) else 0
-            persist()
+            try:persist()
+            except OSError as error:logger.warning(json.dumps({'event':'status_write_failed','error_type':type(error).__name__}))
     try:
         with ThreadPoolExecutor(max_workers=len(PROVIDERS)) as pool:
             try:

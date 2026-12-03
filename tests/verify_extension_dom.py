@@ -43,6 +43,14 @@ class ExtensionDOM(unittest.TestCase):
     def test_login_pages_cannot_be_captured(self):
         self.assertIn('error',self.capture('https://www.autodl.com/login','<p>请登录</p>'))
 
+    def test_scnet_same_gpu_cards_keep_regions_and_separate_configuration(self):
+        html='<main>'+''.join(f'<article><div>{region}</div><header><h3>NVIDIA A800 显存80GB</h3><span>{status}</span></header><div>处理器 {cpu} 32C ￥6.9/卡时</div></article>' for region,status,cpu in [('华东四区【山东】','即将售罄','7390'),('华东四区【山东】','已售罄','8358P'),('华南一区【广东】','资源充足','8358P')])+'</main>'
+        value=self.capture('https://www.scnet.cn/ui/mall/search/resource',html)
+        self.assertEqual(len(value['rows']),3)
+        self.assertEqual(len({row['source_id'] for row in value['rows']}),3)
+        self.assertIn('广东',value['rows'][2]['region'])
+        self.assertEqual(value['rows'][2]['stock_level'],'sufficient')
+
     def test_bare_domain_and_screenshot_models(self):
         html=''.join(f'<div class="list-item"><h2 class="gpu-name">{gpu} / {vram} GB</h2><div>空闲/总量 1 / 8</div><div class="price"><span class="money"><span class="num">3.03</span></span><span class="unit">/时</span></div></div>' for gpu,vram in [('PRO 6000 Max-Q',96),('vGPU-48GB',48)])
         for url in ['https://autodl.com/market','https://api.autodl.com/market/list']:

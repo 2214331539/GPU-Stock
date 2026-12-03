@@ -1,13 +1,15 @@
 const status=document.getElementById('status'),detected=document.getElementById('detected');
 let tabId;
 async function show(){
-  const {last,targets}=await chrome.storage.local.get(['last','targets']);
-  status.textContent=last?`${last.path}：${last.message} · ${new Date(last.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`:targets?.length?'已开启，等待读取并上传商品。':'尚未开启同步。';
+  const data=await chrome.storage.local.get(['last','targets','last:'+tabId]);
+  const targets=data.targets,last=data['last:'+tabId]||data.last;
+  status.textContent=!targets?.includes(tabId)?(targets?.length?'当前标签页未开启同步。':'尚未开启同步。'):last?`${last.path}：${last.message} · ${new Date(last.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}`:targets?.length?'已开启，等待读取并上传商品。':'尚未开启同步。';
 }
 const ready=(async()=>{
   const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});tabId=tab?.id;
   const info=await chrome.runtime.sendMessage({action:'inspect',tabId});
   detected.textContent=info?.provider?`已识别 ${info.provider==='autodl'?'AutoDL':'SCNet'} · ${info.path}`:`当前地址：${info?.path||'未识别，请在资源页打开此面板'}`;
+  await show();
 })().catch(()=>{detected.textContent='未能识别标签页，请回到资源页重新打开扩展。';});
 for(const action of ['start','stop','probe'])document.getElementById(action).addEventListener('click',async()=>{
   const button=document.getElementById(action);button.disabled=true;

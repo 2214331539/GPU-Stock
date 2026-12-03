@@ -17,7 +17,8 @@ async function upload(value){
   return data;
 }
 async function report(tab,stage,message,extra={}){
-  await chrome.storage.local.set({last:{tabId:tab.id,path:safePath(tab.url),provider:providerFor(tab.url),stage,ok:stage==='synced',at:Date.now(),message,...extra}});
+  const last={tabId:tab.id,path:safePath(tab.url),provider:providerFor(tab.url),stage,ok:stage==='synced',at:Date.now(),message,...extra};
+  await chrome.storage.local.set({last,['last:'+tab.id]:last});
   await chrome.action.setBadgeText({text:stage==='synced'?'✓':stage==='error'?'!':'…'});
   await chrome.action.setBadgeBackgroundColor({color:'#555555'});
 }
@@ -72,6 +73,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message.action==='start'){
       const tab=await targetTab(message.tabId);
       if(!providerFor(tab?.url))throw Error('未识别为官方资源页：'+safePath(tab?.url)+'。请在资源列表所在标签页点击扩展。');
+      await chrome.tabs.update(tab.id,{autoDiscardable:false});
       const current=(await chrome.storage.local.get('targets')).targets||[];
       await chrome.storage.local.set({targets:[...new Set([...current,tab.id])]});
       await chrome.alarms.create(ALARM,{periodInMinutes:1});
