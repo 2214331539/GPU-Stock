@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright
 
 
 SCRIPT=(Path(__file__).resolve().parents[1]/'collector/extension/capture-dom.js').read_text(encoding='utf-8')
+PLATFORM=(Path(__file__).resolve().parents[1]/'collector/extension/platform.js').read_text(encoding='utf-8')
 
 
 class ExtensionDOM(unittest.TestCase):
@@ -21,6 +22,7 @@ class ExtensionDOM(unittest.TestCase):
         page=self.browser.new_page()
         page.route('**/*',lambda route:route.fulfill(body=html,content_type='text/html; charset=utf-8'))
         page.goto(url)
+        page.evaluate(PLATFORM)
         result=page.evaluate(SCRIPT)
         page.close()
         return result
@@ -40,6 +42,16 @@ class ExtensionDOM(unittest.TestCase):
 
     def test_login_pages_cannot_be_captured(self):
         self.assertIn('error',self.capture('https://www.autodl.com/login','<p>请登录</p>'))
+
+    def test_bare_domain_and_screenshot_models(self):
+        html=''.join(f'<div class="list-item"><h2 class="gpu-name">{gpu} / {vram} GB</h2><div>空闲/总量 1 / 8</div><div class="price"><span class="money"><span class="num">3.03</span></span><span class="unit">/时</span></div></div>' for gpu,vram in [('PRO 6000 Max-Q',96),('vGPU-48GB',48)])
+        value=self.capture('https://autodl.com/market',html)
+        self.assertEqual([r['gpu'] for r in value['rows']],['PRO 6000 Max-Q','vGPU-48GB'])
+        self.assertEqual([r['stock'] for r in value['rows']],[1,1])
+
+    def test_unrelated_and_spoofed_hosts_are_rejected(self):
+        for url in ['https://www.autodl.com.evil.test/market/list','https://autodl.com/console/instance','https://scnet.cn/login']:
+            self.assertIn('error',self.capture(url,'<p>resource</p>'))
 
 
 if __name__=='__main__':unittest.main()

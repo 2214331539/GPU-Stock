@@ -4,7 +4,8 @@ from pathlib import Path
 import argparse
 import json
 from urllib.parse import urlsplit
-from lib.sources import collect
+from api.stock import query_data
+from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parent
 
@@ -15,7 +16,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if urlsplit(self.path).path == '/api/stock':
-            data = json.dumps(collect(), ensure_ascii=False).encode('utf8')
+            try:
+                value=query_data(parse_qs(urlsplit(self.path).query))
+            except ValueError:
+                self.send_error(400);return
+            data = json.dumps(value, ensure_ascii=False).encode('utf8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')

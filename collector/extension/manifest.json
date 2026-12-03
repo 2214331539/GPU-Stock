@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GPU Stock 页面采集",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "由你在已登录的资源标签页开启同步，仅采集页面显示的商品与库存。",
   "permissions": ["activeTab", "scripting", "storage", "alarms"],
   "host_permissions": ["https://gpu-stock-ten.vercel.app/*"],

@@ -5,11 +5,14 @@ import json
 import math
 import os
 import re
+from urllib.parse import urlsplit
+import requests
 
 FRESH_SECONDS = 180
 LEVELS = {'sufficient': ('available', '资源充足'), 'tight': ('unknown', '资源紧张'),
           'soonSoldOut': ('unknown', '即将售罄'), 'soldOut': ('soldout', '已售罄')}
 PROVIDERS = {'autodl', 'scnet'}
+_blob_urls = {}
 
 
 def configured():
@@ -27,25 +30,49 @@ def age(stamp):
         return float('inf')
 
 
-def read_snapshot(provider):
-    if provider not in PROVIDERS or not configured():
+def read_json_blob(pathname):
+    if not configured():
         return None
     from vercel.blob import sync as blob
     try:
-        result = blob.get_blob(f'browser-stock/{provider}.json', access='private')
-        data = json.loads(result.body)
-        if data.get('provider') != provider:
+        token = os.environ.get('BLOB_READ_WRITE_TOKEN')
+        if not token:
+            return json.loads(blob.get_blob(pathname, access='private').body)
+        url = _blob_urls.get(pathname)
+        if not url:
+            url = blob.head_blob(pathname).url
+            parsed = urlsplit(url)
+            if parsed.scheme != 'https' or not re.fullmatch(r'[a-zA-Z0-9-]+\.private\.blob\.vercel-storage\.com', parsed.hostname or ''):
+                raise ValueError('Unexpected private storage URL')
+            _blob_urls[pathname] = url
+        # The Python SDK lacks use_cache=False. Vercel documents cache=0 for
+        # consistent private reads; otherwise new browser captures can lag 60s.
+        response = requests.get(url, params={'cache': '0'}, headers={'Authorization': 'Bearer ' + token}, timeout=(3, 6))
+        if response.status_code == 404:
+            _blob_urls.pop(pathname, None)
             return None
-        return data
+        response.raise_for_status()
+        return response.json()
     except blob.BlobNotFoundError:
         return None
 
 
-def write_snapshot(provider, value):
+def write_json_blob(pathname, value):
     from vercel.blob import sync as blob
-    blob.put_blob(f'browser-stock/{provider}.json', json.dumps(value, ensure_ascii=False).encode(),
+    blob.put_blob(pathname, json.dumps(value, ensure_ascii=False).encode(),
                   access='private', content_type='application/json', allow_overwrite=True,
                   add_random_suffix=False, cache_control_max_age=60)
+
+
+def read_snapshot(provider):
+    if provider not in PROVIDERS:
+        return None
+    data = read_json_blob(f'browser-stock/{provider}.json')
+    return data if data and data.get('provider') == provider else None
+
+
+def write_snapshot(provider, value):
+    write_json_blob(f'browser-stock/{provider}.json', value)
 
 
 def validate_capture(value):

@@ -1,9 +1,8 @@
 // Isolated world: reads rendered commodity fields only. No cookies, localStorage,
 // request interception, authentication headers, browser profiles or credentials.
 (() => {
-  const host = location.hostname;
-  const provider = host === 'www.autodl.com' ? 'autodl' : host === 'www.scnet.cn' ? 'scnet' : null;
-  if (!provider || !(/^\/market\//.test(location.pathname) || /^\/ui\//.test(location.pathname))) {
+  const provider = globalThis.GpuStockPlatform?.providerFor(location.href);
+  if (!provider) {
     return {error:'请在已登录的官方 GPU 资源列表页开启同步。'};
   }
   const hash = text => {
@@ -17,11 +16,13 @@
   if(provider==='autodl'){
     for(const card of document.querySelectorAll('.list-item')){
       if(!card.getClientRects().length)continue;
-      const title=clean(card.querySelector('.gpu-name')?.textContent);
+      const text=clean(card.innerText);
+      const title=clean(card.querySelector('.gpu-name')?.textContent)||text;
       const gpu=title.match(/^(.+?)\s*\/\s*(\d+(?:\.\d+)?)\s*GB/i);
-      const count=clean(card.querySelector('.gpu-num')?.textContent).match(/空闲\s*\/\s*总量\s*(\d+)\s*\/\s*(\d+)/);
+      const count=(clean(card.querySelector('.gpu-num')?.textContent)||text).match(/空闲\s*\/\s*总量\s*[:：]?\s*(\d+)\s*\/\s*(\d+)/);
       if(!gpu||!count)continue;
       const stock=Number(count[1]);
+      if(stock>Number(count[2]))continue;
       const unit=clean(card.querySelector('.price .unit')?.textContent);
       const original=card.querySelector('.price .origin-price');
       const price=unit.includes('/时')?number((original||card.querySelector('.price .money .num'))?.textContent):null;

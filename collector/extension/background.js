@@ -1,6 +1,8 @@
+importScripts('platform.js');
 const ALARM='gpu-stock-capture';
 const locks=new Set();
-const allowed=url=>/^https:\/\/www\.(autodl\.com\/market\/|scnet\.cn\/ui\/)/.test(url||'');
+const {providerFor,safePath}=GpuStockPlatform;
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function settings(){
   const response=await fetch(chrome.runtime.getURL('bridge-config.json'));
   const config=await response.json();
@@ -9,72 +11,96 @@ async function settings(){
 }
 async function upload(value){
   const config=await settings();
-  const response=await fetch(config.endpoint,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},body:JSON.stringify(value)});
+  const response=await fetch(config.endpoint,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.token},body:JSON.stringify(value),signal:AbortSignal.timeout(20000)});
   const data=await response.json();
   if(!response.ok)throw Error(response.status===401?'同步授权无效，请联系助手重新配置。':response.status===400?'页面数据暂不完整，请刷新官网资源页后重试。':'服务端暂不可用，稍后自动重试。');
   return data;
 }
+async function report(tab,stage,message,extra={}){
+  await chrome.storage.local.set({last:{tabId:tab.id,path:safePath(tab.url),provider:providerFor(tab.url),stage,ok:stage==='synced',at:Date.now(),message,...extra}});
+  await chrome.action.setBadgeText({text:stage==='synced'?'✓':stage==='error'?'!':'…'});
+  await chrome.action.setBadgeBackgroundColor({color:'#555555'});
+}
 async function capture(tabId){
-  if(locks.has(tabId))return;
+  if(locks.has(tabId))return {ok:true,message:'正在读取此页面，稍候查看同步结果。'};
   locks.add(tabId);
+  let tab={id:tabId};
   try{
-    const tab=await chrome.tabs.get(tabId);
-    if(!allowed(tab.url))throw Error('请先在官网手动登录并进入资源列表。');
-    const results=await chrome.scripting.executeScript({target:{tabId},files:['capture-dom.js']});
-    const value=results[0]?.result;
-    if(value?.error)throw Error(value.error);
-    if(!value?.rows?.length)throw Error('没有读到可核实库存。请完成登录、等待列表加载，或停留在显示库存的资源页。');
-    if(value.page_age_seconds>175)throw Error('页面已超过 3 分钟未刷新，请刷新后再同步。');
+    tab=await chrome.tabs.get(tabId);
+    if(!providerFor(tab.url))throw Error('未识别为官方资源页：'+safePath(tab.url)+'。请回到 AutoDL 市场或 SCNet 资源列表后重试。');
+    await report(tab,'reading','已识别资源页，正在等待可见商品加载…');
+    let value;
+    for(let attempt=0;attempt<10;attempt++){
+      let results;
+      try{results=await chrome.scripting.executeScript({target:{tabId},files:['platform.js','capture-dom.js']});}
+      catch{throw Error('无法读取此标签页。请回到资源页，重新点击扩展的“开始同步”。');}
+      value=results[0]?.result;
+      if(value?.error)throw Error(value.error);
+      if(value?.page_age_seconds>150){
+        await report(tab,'refreshing','页面已较久未刷新，正在刷新官网后重新读取…');
+        await chrome.tabs.reload(tabId);
+        return {ok:true,message:'正在刷新资源页；读到并上传商品后才会显示同步成功。'};
+      }
+      if(value?.rows?.length)break;
+      if(attempt<9)await pause(1500);
+    }
+    if(!value?.rows?.length)throw Error('页面已识别，但没有读到库存。请确认登录有效、列表有商品，并显示“空闲/总量”或资源状态。');
+    await report(tab,'uploading','已读取 '+value.rows.length+' 条商品，正在上传…',{count:value.rows.length});
     const result=await upload(value);
-    await chrome.storage.local.set({last:{ok:true,provider:value.provider,count:result.accepted,at:Date.now(),message:'已同步 '+result.accepted+' 条当前页面资源'}});
-    await chrome.action.setBadgeText({text:'✓'});
-    await chrome.action.setBadgeBackgroundColor({color:'#353535'});
+    if(!Number.isInteger(result.accepted)||result.accepted<1)throw Error('服务器未确认接收商品，请稍后重试。');
+    const message='已同步 '+result.accepted+' 条资源；仅覆盖当前页面和筛选范围。';
+    await report(tab,'synced',message,{count:result.accepted});
+    return {ok:true,message};
   }catch(error){
-    await chrome.storage.local.set({last:{ok:false,at:Date.now(),message:error.message||'采集暂未成功'}});
-    await chrome.action.setBadgeText({text:'!'});
-    await chrome.action.setBadgeBackgroundColor({color:'#777777'});
+    const message=error.message||'采集暂未成功';
+    await report(tab,'error',message);
+    return {ok:false,message};
   }finally{locks.delete(tabId);}
+}
+async function targetTab(tabId){
+  if(Number.isInteger(tabId))return chrome.tabs.get(tabId);
+  const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+  return tab;
 }
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   (async()=>{
     if(message.action==='probe')return upload({action:'probe'});
+    if(message.action==='inspect'){
+      const tab=await targetTab(message.tabId);
+      return {tabId:tab?.id,provider:providerFor(tab?.url),path:safePath(tab?.url)};
+    }
     if(message.action==='start'){
-      const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-      if(!allowed(tab?.url))throw Error('请先在普通浏览器中打开已登录的 AutoDL 或 SCNet 资源列表页。');
+      const tab=await targetTab(message.tabId);
+      if(!providerFor(tab?.url))throw Error('未识别为官方资源页：'+safePath(tab?.url)+'。请在资源列表所在标签页点击扩展。');
       const current=(await chrome.storage.local.get('targets')).targets||[];
-      const targets=[...new Set([...current,tab.id])];
-      await chrome.storage.local.set({targets});
+      await chrome.storage.local.set({targets:[...new Set([...current,tab.id])]});
       await chrome.alarms.create(ALARM,{periodInMinutes:1});
-      // Refreshing the source, not rereading an old DOM, renews inventory freshness.
-      await chrome.tabs.reload(tab.id);
-      return {ok:true,message:'已开启。资源页将每分钟刷新；仅同步当前页和当前筛选范围。'};
+      return capture(tab.id);
     }
     if(message.action==='stop'){
-      await chrome.storage.local.set({targets:[]});
+      await chrome.storage.local.set({targets:[],last:null});
       await chrome.alarms.clear(ALARM);
       await chrome.action.setBadgeText({text:''});
-      return {ok:true,message:'已停止自动刷新与采集。线上旧库存会在有效期后退出。'};
+      return {ok:true,message:'已停止同步。线上旧库存将在有效期后退出。'};
     }
-  })().then(result=>reply(result)).catch(error=>reply({ok:false,message:error.message}));
+    return {ok:false,message:'不支持的操作'};
+  })().then(reply).catch(error=>reply({ok:false,message:error.message}));
   return true;
 });
 chrome.tabs.onUpdated.addListener(async(tabId,change)=>{
   if(change.status!=='complete')return;
   const targets=(await chrome.storage.local.get('targets')).targets||[];
-  if(targets.includes(tabId)){
-    // SPA pages can finish their initial document before the resource list arrives.
-    setTimeout(()=>capture(tabId),8000);
-  }
+  if(targets.includes(tabId))await capture(tabId);
 });
 chrome.alarms.onAlarm.addListener(async alarm=>{
   if(alarm.name!==ALARM)return;
-  const targets=(await chrome.storage.local.get('targets')).targets||[];
+  const targets=(await chrome.storage.local.get('targets')).targets||[],remaining=[];
   for(const tabId of targets){
     try{
       const tab=await chrome.tabs.get(tabId);
-      if(allowed(tab.url))await chrome.tabs.reload(tabId);
-    }catch{
-      await chrome.storage.local.set({targets:targets.filter(id=>id!==tabId)});
-    }
+      remaining.push(tabId);
+      if(providerFor(tab.url)&&!locks.has(tabId))await chrome.tabs.reload(tabId);
+    }catch{}
   }
+  await chrome.storage.local.set({targets:remaining});
 });

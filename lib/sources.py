@@ -374,7 +374,7 @@ def siliconflow():
 ADAPTERS = dict(gongji=gongji, scnet=scnet, siliconflow=siliconflow, autodl=autodl, gpufree=gpufree, featurize=featurize, matpool=matpool)
 
 
-def collect():
+def collect(provider_ids=None):
     def run(definition):
         p = dict(definition)
         attempted = utc_now()
@@ -399,7 +399,8 @@ def collect():
             return p, []
     providers, products = [], []
     with ThreadPoolExecutor(max_workers=7) as pool:
-        for p, rows in pool.map(run, PROVIDERS):
+        definitions=PROVIDERS if provider_ids is None else [p for p in PROVIDERS if p['id'] in provider_ids]
+        for p, rows in pool.map(run, definitions):
             providers.append(p)
             products.extend(rows)
     return {"version": 1, "generated_at": utc_now(), "poll_seconds": 60, "fresh_for_seconds": 180, "providers": providers, "products": products}
